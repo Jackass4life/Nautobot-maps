@@ -34,7 +34,7 @@ dev = [
     "types-pyyaml>=6.0.12.20261103",
 ]
 e2e = [
-    "playwright==1.65.0",
+    "playwright==1.65.2",
 ]
 
 [tool.uv]
