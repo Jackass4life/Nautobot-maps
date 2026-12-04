@@ -346,6 +346,107 @@ class TestOutbox:
         assert 'nautobot_maps_notifications_pending{channel="webhook"} 1' in text
 
 
+class TestSentLog:
+    """What was sent (#806): a log line per sent message; with NOTIFY_LOG_FILE a JSON
+    line per message sent, retried or given up."""
+
+    @staticmethod
+    def lines(path):
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def test_every_sent_message_without_its_text_or_a_secret(
+        self, channels, tmp_path, caplog, override_settings
+    ):
+        path = tmp_path / "notifications.log"
+        override_settings(NOTIFY_LOG_FILE=str(path))
+        caplog.set_level(logging.INFO)
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
+        assert asyncio.run(notify.send_pending()) == 3
+
+        by_channel = {line["channel"]: line for line in self.lines(path)}
+        assert set(by_channel) == {"webhook", "teams", "email"}
+        mail = by_channel["email"]
+        assert mail["status"] == "sent" and mail["error"] == ""
+        assert mail["to"] == "noc@example.com, oncall@example.com"
+        assert mail["subject"] == "🔴 Aarhus HQ is Critical" and mail["events"] == 1
+        assert by_channel["webhook"]["to"] == ""
+        assert "Notification sent on email to 'noc@example.com, oncall@example.com'" in caplog.text
+        text = path.read_text()
+        for never in ("secret-token-123", "s3cret", "sig=abc", "core01"):
+            assert never not in text
+
+    def test_a_customer_mail_names_its_one_address(self, channels, tmp_path, override_settings):
+        path = tmp_path / "notifications.log"
+        override_settings(
+            NOTIFY_LOG_FILE=str(path),
+            NOTIFY_WEBHOOK_URL="",
+            NOTIFY_TEAMS_WEBHOOK_URL="",
+            NOTIFY_EMAIL_TO=[],
+        )
+        TestCustomerMail.token("acme", "Acme", "it@acme.example")
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
+        assert asyncio.run(notify.send_pending()) == 1
+        (line,) = self.lines(path)
+        assert line["channel"] == notify.CUSTOMER_CHANNEL and line["to"] == "it@acme.example"
+        assert line["subject"] == channels["mails"][0]["Subject"]
+
+    def test_retried_then_given_up(self, channels, monkeypatch, tmp_path, override_settings):
+        path = tmp_path / "notifications.log"
+        override_settings(
+            NOTIFY_LOG_FILE=str(path), NOTIFY_TEAMS_WEBHOOK_URL="", NOTIFY_EMAIL_TO=[]
+        )
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
+
+        def broken(url, **kwargs):
+            raise httpx.ConnectError(f"Max retries exceeded with url: {url}")
+
+        monkeypatch.setattr(notify, "_post", broken)
+        asyncio.run(notify.send_pending())
+        adb.sql(
+            "UPDATE notification_outbox SET attempts = %s, next_attempt_at = %s",
+            (notify.MAX_ATTEMPTS - 1, NOW),
+        )
+        asyncio.run(notify.send_pending())
+        assert [(line["status"], line["error"]) for line in self.lines(path)] == [
+            ("retrying", "ConnectError"),
+            ("given_up", "ConnectError"),
+        ]
+        assert "secret-token-123" not in path.read_text()
+
+    def test_no_file_without_the_setting(self, channels, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
+        assert asyncio.run(notify.send_pending()) == 3
+        assert list(tmp_path.iterdir()) == []
+
+    def test_a_file_it_cant_write_doesnt_stop_sending(
+        self, channels, tmp_path, caplog, override_settings
+    ):
+        override_settings(NOTIFY_LOG_FILE=str(tmp_path / "missing-folder" / "n.log"))
+        caplog.set_level(logging.WARNING)
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
+        assert asyncio.run(notify.send_pending()) == 3
+        assert {row["status"] for row in outbox()} == {"sent"}
+        assert "can't be written" in caplog.text
+
+    def test_rotated_keeping_five(self, channels, tmp_path, monkeypatch, override_settings):
+        path = tmp_path / "notifications.log"
+        override_settings(NOTIFY_LOG_FILE=str(path))
+        monkeypatch.setattr(notify, "LOG_FILE_MAX_BYTES", 1)
+        for n in range(1, 6):
+            (tmp_path / f"notifications.log.{n}").write_text(f"old {n}\n")
+        path.write_text("current\n")
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
+        asyncio.run(notify.send_pending())
+        # Three lines, each rotating the one before: the oldest are gone, never more than .5.
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            "notifications.log",
+            *(f"notifications.log.{n}" for n in range(1, 6)),
+        ]
+        assert (tmp_path / "notifications.log.3").read_text() == "current\n"
+        assert len(self.lines(path)) == 1
+
+
 class TestScheduler:
     def test_the_tick_sends_on_the_event_loop(self, channels):
         """From the tick's worker thread, the async sending runs on the loop (#655)."""

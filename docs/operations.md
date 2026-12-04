@@ -179,6 +179,8 @@ cd reverse-proxy && docker build -t nautobot-maps-reverse-proxy --build-arg DOMA
 - `docs`: the repository's root, for the help pages (`docs/`, `README.md`, `CONTRIBUTING.md`). Without it, the help pages say they aren't in the image.
 - `packages`: company Python packages that aren't on PyPI, such as the [AD sign-in](authentication.md#sign-in-with-ad)'s package (#790): a `requirements.txt` (it may name your company's index), an optional `apt-packages.txt` (Debian packages installed first) and any `*.whl`/`*.tar.gz` files. They're held to the app's locked versions: one that needs others stops the build. `docker-compose.yml` passes `packages/`; what you put there is never committed ([packages/README.md](../packages/README.md)).
 
+At run time `docker-compose.yml` also maps `logs/` into the API at `/var/log/nautobot-maps`, for `NOTIFY_LOG_FILE`'s [notification log](notifications.md#what-was-sent) (#806); its files are never committed ([logs/README.md](../logs/README.md)).
+
 **Pages** (`web/Dockerfile`): Nuxt's server on bun, port 3000 (`PORT`). Set `MAP_TILE_URL` to the API's value, if you changed it: the pages' Content-Security-Policy allows the map's tiles from that server only. With `API_URL` (e.g. `http://api:5000`) it forwards the API's paths there, so it can run on its own without the proxy; behind the proxy, leave it unset.
 
 **Reverse proxy** (`reverse-proxy/Dockerfile`): nginx with HTTPS and company sign-in through oauth2-proxy, as the bundled proxy ([sign-in](authentication.md#the-bundled-proxy-https-and-company-sign-in)), or with the app's own sign-in (`SIGN_IN=app`, [AD with the bundled proxy](authentication.md#with-the-bundled-proxy)).

@@ -499,6 +499,8 @@ class Settings(BaseSettings):
     NOTIFY_WEBHOOK_SECRET: str
     NOTIFY_TEAMS_WEBHOOK_URL: str
     NOTIFY_EMAIL_TO: list[str]
+    # A JSON line per notification sent or failed, in this file (#806); empty: off.
+    NOTIFY_LOG_FILE: str
     SMTP_HOST: str
     SMTP_PORT: int
     SMTP_USERNAME: str
@@ -648,6 +650,7 @@ class Settings(BaseSettings):
         "NOTIFY_WEBHOOK_URL",
         "NOTIFY_WEBHOOK_SECRET",
         "NOTIFY_TEAMS_WEBHOOK_URL",
+        "NOTIFY_LOG_FILE",
         "SMTP_HOST",
         "SMTP_PORT",
         "SMTP_USERNAME",

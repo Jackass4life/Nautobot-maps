@@ -1,0 +1,4 @@
+# NOTIFY_LOG_FILE's files (#806): written on the server, never committed.
+*
+!.gitignore
+!README.md

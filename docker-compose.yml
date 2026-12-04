@@ -81,6 +81,9 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+    # NOTIFY_LOG_FILE's folder on the host (#806, logs/README.md); unused without it.
+    volumes:
+      - ./logs:/var/log/nautobot-maps
     restart: unless-stopped
 
 volumes:
