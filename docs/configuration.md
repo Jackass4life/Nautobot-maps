@@ -263,6 +263,7 @@ See [notifications](notifications.md). Each channel is on when its setting is fi
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | api | — | Login; none for an internal relay |
 | `SMTP_FROM` | api | `SMTP_USERNAME`, else `nautobot-maps@localhost` | Sender address |
 | `SMTP_STARTTLS` | api | `true` | Encrypt the connection with STARTTLS |
+| `NOTIFY_LOG_FILE` | api | — | A JSON line per notification sent, retried or given up, in this file ([what was sent](notifications.md#what-was-sent)); the compose file maps `logs/` on the host to `/var/log/nautobot-maps` ([logs/README.md](../logs/README.md)). Empty: off; sent messages are then in the API's log only |
 
 ## Map and address search
 

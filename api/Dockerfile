@@ -99,7 +99,8 @@ RUN if [ -s /tmp/packages/apt-packages.txt ]; then \
 # Run as an unprivileged user. The code stays root-owned (read-only for the app);
 # all state lives in PostgreSQL, every setting in the environment (#739). Group 10001
 # too, explicitly (#517).
-RUN groupadd --gid 10001 app && useradd --create-home --uid 10001 --gid 10001 app
+RUN groupadd --gid 10001 app && useradd --create-home --uid 10001 --gid 10001 app \
+    && install -d -o app -g app /var/log/nautobot-maps
 
 COPY alembic.ini docker-entrypoint.sh gunicorn_config.py local.env ./
 COPY alembic ./alembic

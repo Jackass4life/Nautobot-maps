@@ -5,7 +5,7 @@ Nautobot Maps can send a message when a site goes into alarm and when it recover
 - **[Using it](#using-it)**: when a message is sent and what it says.
 - **[Customers](#customers)**: a mail to the customer about their own sites.
 - **[Setting it up](#setting-it-up)**: Teams, email, webhook, and a test.
-- **[Details](#details)**: the exact rules, the webhook format, and reliability.
+- **[Details](#details)**: the exact rules, the webhook format, reliability, and what was sent.
 
 ## Using it
 
@@ -121,3 +121,19 @@ A `POST` with a JSON body: one event (`"type": "alarm"` or `"recovery"`) or a su
 - Delivery is **at least once**: if the receiver accepted a message and the app stopped before saving that, the message is sent again. Webhook receivers can drop duplicates by the event `id`.
 - A failed message is retried after 1, 2, 5, 10, 15 and then every 30 minutes, and given up after 10 attempts (each message counts its own attempts, also inside a summary). Failures are logged without URLs or passwords.
 - `/metrics` shows `nautobot_maps_notifications_pending` and `nautobot_maps_notifications_failed` per channel; a growing pending count or any failure means a channel is broken. Sent and failed messages are kept 30 days.
+
+### What was sent
+
+Every message sent is a line in the API's log, with its channel, recipients, subject and how many sites it covers (never its text):
+
+```bash
+docker compose logs api | grep 'Notification sent'
+```
+
+With `NOTIFY_LOG_FILE=/var/log/nautobot-maps/notifications.log` in `.env`, every message sent, retried or given up is also a JSON line in `logs/notifications.log` on the server, kept across restarts and rebuilds. Once, so the app may write there: `sudo chown 10001:10001 logs`. The line's fields and some searches: [logs/README.md](../logs/README.md). The file holds customers' mail addresses.
+
+The last 30 days are also in the database, including what is still waiting:
+
+```bash
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, channel, recipient, status, attempts, sent_at, last_error FROM notification_outbox ORDER BY id DESC LIMIT 20;"'
+```

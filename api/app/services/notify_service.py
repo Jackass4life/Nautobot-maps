@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import html
 import json
+import os
 import smtplib
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -64,6 +65,9 @@ KEEP_DAYS = 30
 MAX_DEVICES_IN_MESSAGE = 20
 # Events per summary message: keeps a backlog within webhook, Teams and mail size limits.
 SUMMARY_MAX_EVENTS = 25
+# NOTIFY_LOG_FILE (#806): rotated at this size, keeping .1 to .5.
+LOG_FILE_MAX_BYTES = 10 * 1024 * 1024
+LOG_FILE_KEEP = 5
 
 
 # ---------------------------------------------------------------------------
@@ -775,6 +779,23 @@ def send_email(heading: str, lines: list[str], to: str = "") -> None:
         raise SendError(type(exc).__name__) from None
 
 
+def subject(channel: str, events: list[dict]) -> str:
+    """The message's title (a mail's subject) for one event or a summary."""
+    if channel == CUSTOMER_CHANNEL:
+        return customer_title(events[0]) if len(events) == 1 else customer_summary_title(events)
+    return title(events[0]) if len(events) == 1 else summary_title(events)
+
+
+def recipients(channel: str, recipient: str = "") -> str:
+    """Who a message on *channel* goes to, as the log says it: the mail addresses;
+    "" for webhook and Teams."""
+    if channel == CUSTOMER_CHANNEL:
+        return recipient
+    if channel == "email":
+        return ", ".join(settings.NOTIFY_EMAIL_TO)
+    return ""
+
+
 def deliver(channel: str, events: list[dict], recipient: str = "") -> None:
     """Send one message (or one summary for several events) on *channel*; a customer
     mail to *recipient*."""
@@ -782,16 +803,17 @@ def deliver(channel: str, events: list[dict], recipient: str = "") -> None:
         if not recipient:
             raise SendError("no recipient")
         if len(events) == 1:
-            send_email(customer_title(events[0]), customer_lines(events[0]), recipient)
+            send_email(subject(channel, events), customer_lines(events[0]), recipient)
         else:
-            send_email(customer_summary_title(events), customer_summary_lines(events), recipient)
+            send_email(subject(channel, events), customer_summary_lines(events), recipient)
         return
+    heading = subject(channel, events)
     if len(events) == 1:
-        heading, lines = title(events[0]), detail_lines(events[0])
+        lines = detail_lines(events[0])
         kind, url = events[0]["type"], events[0]["board_url"]
         webhook_body = events[0]
     else:
-        heading, lines = summary_title(events), summary_lines(events)
+        lines = summary_lines(events)
         kind = "alarm" if any(event["type"] == "alarm" for event in events) else "recovery"
         url = next((event["board_url"] for event in events if event["board_url"]), "")
         webhook_body = {"type": "summary", "events": events}
@@ -816,6 +838,51 @@ def _now() -> datetime:
 
 def retry_delay(attempts: int) -> timedelta:
     return timedelta(minutes=RETRY_MINUTES[min(attempts, len(RETRY_MINUTES)) - 1])
+
+
+def _log_sent(
+    status: str, channel: str, recipient: str, events: list[dict], ids: list[int], error: str = ""
+) -> None:
+    """One line per message sent or failed (#806): *status* sent, retrying (tried again
+    later) or given_up. Sent ones in the app's log (failures are logged by the caller)
+    and, with NOTIFY_LOG_FILE, every one as a JSON line in that file. Never the body or
+    a secret."""
+    to = recipients(channel, recipient)
+    heading = subject(channel, events)
+    if status == "sent":
+        logger.info(
+            "Notification sent on {} to {!r}: {!r} ({} event(s), outbox {})",
+            channel,
+            to,
+            heading,
+            len(events),
+            ids,
+        )
+    path = settings.NOTIFY_LOG_FILE
+    if not path:
+        return
+    line = {
+        "time": timeutil.iso_utc_now(),
+        "status": status,
+        "channel": channel,
+        "to": to,
+        "subject": heading,
+        "events": len(events),
+        "outbox_ids": ids,
+        "error": error,
+    }
+    try:
+        # One sender at a time (the scheduler's lock): no two writers rotate at once.
+        if os.path.exists(path) and os.path.getsize(path) >= LOG_FILE_MAX_BYTES:
+            for n in range(LOG_FILE_KEEP - 1, 0, -1):
+                if os.path.exists(f"{path}.{n}"):
+                    os.replace(f"{path}.{n}", f"{path}.{n + 1}")
+            os.replace(path, f"{path}.1")
+        with open(path, "a", encoding="utf-8") as file:
+            file.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        # The message itself went out (or will be retried): only the file line is lost.
+        logger.warning("NOTIFY_LOG_FILE {!r} can't be written: {}", path, exc)
 
 
 async def send_pending() -> int:
@@ -874,6 +941,12 @@ async def _send_channel(conn: aconnection.Connection, channel: str) -> int:
                 logger.warning(
                     "Notification on {} failed for {} message(s): {}", channel, len(ids), error
                 )
+                # A summary's rows count their own attempts: some may give up, some retry.
+                given_up = [row["id"] for row in batch_rows if row["attempts"] + 1 >= MAX_ATTEMPTS]
+                retrying = [row_id for row_id in ids if row_id not in given_up]
+                for status, status_ids in (("retrying", retrying), ("given_up", given_up)):
+                    if status_ids:
+                        _log_sent(status, channel, recipient, batch, status_ids, error)
                 # Each row keeps its own retry count: a fresh row in a summary
                 # with an old one gets all its attempts.
                 for row in batch_rows:
@@ -903,6 +976,7 @@ async def _send_channel(conn: aconnection.Connection, channel: str) -> int:
                 "last_error = '' WHERE id = ANY(%s)",
                 (now, ids),
             )
+            _log_sent("sent", channel, recipient, batch, ids)
             sent += len(ids)
     return sent
 
