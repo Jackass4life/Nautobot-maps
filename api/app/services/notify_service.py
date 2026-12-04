@@ -941,10 +941,12 @@ async def _send_channel(conn: aconnection.Connection, channel: str) -> int:
                 logger.warning(
                     "Notification on {} failed for {} message(s): {}", channel, len(ids), error
                 )
-                gives_up = all(row["attempts"] + 1 >= MAX_ATTEMPTS for row in batch_rows)
-                _log_sent(
-                    "given_up" if gives_up else "retrying", channel, recipient, batch, ids, error
-                )
+                # A summary's rows count their own attempts: some may give up, some retry.
+                given_up = [row["id"] for row in batch_rows if row["attempts"] + 1 >= MAX_ATTEMPTS]
+                retrying = [row_id for row_id in ids if row_id not in given_up]
+                for status, status_ids in (("retrying", retrying), ("given_up", given_up)):
+                    if status_ids:
+                        _log_sent(status, channel, recipient, batch, status_ids, error)
                 # Each row keeps its own retry count: a fresh row in a summary
                 # with an old one gets all its attempts.
                 for row in batch_rows:

@@ -413,6 +413,35 @@ class TestSentLog:
         ]
         assert "secret-token-123" not in path.read_text()
 
+    def test_a_summary_with_an_exhausted_row_logs_it_given_up(
+        self, channels, monkeypatch, tmp_path, override_settings
+    ):
+        path = tmp_path / "notifications.log"
+        override_settings(
+            NOTIFY_LOG_FILE=str(path),
+            NOTIFY_TEAMS_WEBHOOK_URL="",
+            NOTIFY_EMAIL_TO=[],
+            NOTIFY_SUMMARY_THRESHOLD=1,
+        )
+        change(
+            {"loc-1": "ok", "loc-2": "ok"},
+            {"loc-1": "critical", "loc-2": "critical"},
+            {"loc-1": site(), "loc-2": site("loc-2", "Odense")},
+        )
+        old, fresh = (row["id"] for row in outbox())
+        adb.sql(
+            "UPDATE notification_outbox SET attempts = %s WHERE id = %s",
+            (notify.MAX_ATTEMPTS - 1, old),
+        )
+
+        def broken(url, **kwargs):
+            raise httpx.ConnectError("down")
+
+        monkeypatch.setattr(notify, "_post", broken)
+        asyncio.run(notify.send_pending())
+        statuses = {line["status"]: line["outbox_ids"] for line in self.lines(path)}
+        assert statuses == {"retrying": [fresh], "given_up": [old]}
+
     def test_no_file_without_the_setting(self, channels, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": site()})
