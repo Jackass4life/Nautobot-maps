@@ -7,13 +7,7 @@
 // no install needed.
 import { execFileSync } from "node:child_process";
 
-const ACCEPTED = {
-  // #756: picomatch <= 4.0.7, ReDoS through repeated extglobs; no fixed release yet.
-  // Only the build and dev tools use it (tinyglobby, fdir, micromatch, anymatch),
-  // on glob patterns from our own config; the Nitro server bundles none of them.
-  "GHSA-fc5q-39xc-vjpf":
-    "picomatch is only in the build and dev tools, matching our own glob patterns",
-};
+const ACCEPTED = {};
 
 let output;
 try {

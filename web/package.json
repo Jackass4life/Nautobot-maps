@@ -52,9 +52,12 @@
     "vue-tsc": "3.3.14"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "esbuild": "0.28.2",
     "glob": "13.0.6",
-    "typescript": "$typescript"
+    "tar": "8.0.5",
+    "typescript": "$typescript",
+    "ws": "8.23.1"
   },
   "scarfSettings": {
     "enabled": false
