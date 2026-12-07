@@ -9,7 +9,7 @@
 #   API_URL       optional (e.g. http://api:5000): the API's paths are forwarded there,
 #                 for the image on its own; the reverse proxy sends them to the API itself
 #   PORT          3000
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS build
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS build
 WORKDIR /web
 COPY package.json bun.lock ./
 # The lock file pins every package with its hash; no install scripts run.
@@ -19,7 +19,7 @@ COPY . .
 ENV NITRO_PRESET=bun
 RUN bun --bun run build
 
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 # Debian security fixes released after the base image was built (#246, as the API's
 # image); the Trivy scan in CI fails on fixed HIGH/CRITICAL ones.
 ARG DEBIAN_FRONTEND=noninteractive
