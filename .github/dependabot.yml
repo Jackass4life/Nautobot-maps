@@ -37,6 +37,10 @@ updates:
       # Nuxt 4.2 uses vue-router ^4 (#580).
       - dependency-name: vue-router
         update-types: [version-update:semver-major]
+      # vitest 5.1.1 can't start its workers under bun (child.channel.unref, #811);
+      # a later release is proposed as usual.
+      - dependency-name: vitest
+        versions: ["5.1.1"]
 
   - package-ecosystem: github-actions
     directory: /
