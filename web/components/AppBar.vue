@@ -340,8 +340,11 @@ onBeforeUnmount(() => {
         class="app-user truncate text-sm text-muted max-md:hidden"
         :title="`Signed in as ${config.user.name}${config.user.role ? ` (${config.user.role})` : ''}`"
       >
-        <span class="font-medium text-toned">{{ config.user.name }}</span
-        ><span v-if="config.user.role"> · {{ config.user.role }}</span>
+        <span class="font-medium text-toned">{{ config.user.name }}</span><span
+          v-if="config.user.role"
+        >
+          · {{ config.user.role }}</span
+        >
       </span>
 
       <UButton
