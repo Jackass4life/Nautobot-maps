@@ -83,8 +83,9 @@ const DOT: Record<string, string> = {
          The heading is the name alone (what a screen reader announces); the
          line's size is the description's, so a wrapped one keeps its spacing. -->
     <div class="mt-1 text-xl">
-      <h1 id="status-tenant" class="inline text-3xl font-bold text-highlighted">{{ title }}</h1
-      ><span v-if="data?.description" id="status-description" class="text-muted">
+      <h1 id="status-tenant" class="inline text-3xl font-bold text-highlighted">{{
+        title
+      }}</h1><span v-if="data?.description" id="status-description" class="text-muted">
         – {{ data.description }}</span
       >
     </div>

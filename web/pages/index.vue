@@ -581,8 +581,7 @@ onBeforeUnmount(() => {
           :class="{ 'scope-no-match text-warning': scopeNoMatch }"
         >
           <template v-if="scopeNoMatch"
-            >No site matches <strong>{{ scopeText }}</strong
-            >. {{ SCOPE_NO_MATCH_HINT }}
+            >No site matches <strong>{{ scopeText }}</strong>. {{ SCOPE_NO_MATCH_HINT }}
           </template>
           <template v-else
             >Only <strong>{{ scopeText }}</strong> ·
