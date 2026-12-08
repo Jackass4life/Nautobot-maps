@@ -127,7 +127,17 @@ class BoardSite(common.Answer):
     tenant_descriptions: dict[str, str]
     tenants: list[str] = Field(description="Its own tenant first, then those linked to it.")
     tenant_alerts: dict[str, TenantAlert] = Field(
-        description="TENANT_SCOPE_FIELD: the level for each tenant with its own device roles (lower-case name)."
+        description="The level for each tenant with its own device roles (lower-case name): "
+        "TENANT_SCOPE_FIELD, or the roles chosen for the tenant (#818)."
+    )
+    tenant_hidden: list[str] = Field(
+        default_factory=list,
+        description="The tenants (lower-case name) whose status page and mails leave this site out: "
+        "they were given other sites (#818); ``*``: every tenant, the choices couldn't be read.",
+    )
+    role_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="Its monitored devices per device role, as Nautobot spells it (#818).",
     )
     tenant_devices: dict[str, list[TenantDevice]] = Field(
         default_factory=dict,

@@ -86,6 +86,7 @@ EXAMPLE_BODIES = {
     "remove_role_scope": {},
     "create_item": {"name": "Rack 12", "description": "The example resource (#572)"},
     "status.api_status_link_replace": {},
+    "status.api_tenant_visibility_set": {"sites": [], "roles": ["Router"]},
     "status.api_status_link_create": {},
     "status.api_status_link_delete": {},
     "admin.api_wireless_check": {},

@@ -106,7 +106,7 @@ The API is split into **sections**, one per page of the app, plus a few that no 
 | `v1/maintenance/` | Maintenance windows |
 | `v1/circuits/` | Circuit mapping |
 | `v1/status_page/` | A tenant's status page and its links |
-| `v1/administration/` | The Admin page: tokens, identities, roles, the data contract, test notification |
+| `v1/administration/` | The Admin page: tokens, identities, roles, the data contract, test notification (its Customer views use `v1/status_page/`'s `/visibility`) |
 | `v1/documentation/` | These guides (`/help`) and the API explorer (`/api/docs`) |
 | `v1/auth/` | Who am I (`/api/v1/me`), and the app's own sign-in with AD |
 | `v1/incoming_alerts/` | What other tools push in: LibreNMS, Alertmanager, a generic webhook |

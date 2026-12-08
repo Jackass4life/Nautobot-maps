@@ -1,5 +1,5 @@
 <!-- Administration (#530): what the API can do, the web pages can do too.
-     Identities and roles (#721), API tokens, the test notification and the wireless controllers' check,
+     Identities and roles (#721), API tokens, what each customer sees (#818), the test notification and the wireless controllers' check,
      one section each, quiet by default; a section with nothing to show is
      left out.  Only for those who may administer (page-config's admin). -->
 <script setup lang="ts">
@@ -69,6 +69,7 @@ async function checkWireless() {
         <AdminIdentities />
         <AdminRoles />
         <AdminTokens />
+        <AdminCustomerViews />
 
         <!-- Always shown (#627): without a channel it says what to set, and Send test
              answers what is missing (NOTIFY_EMAIL_TO without SMTP_HOST, too). -->

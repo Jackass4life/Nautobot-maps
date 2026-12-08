@@ -1,4 +1,4 @@
-"""API tokens and tenant status page links.
+"""API tokens, tenant status page links and what each tenant sees (#818).
 
 Today's schema (version 33 of nautobot_maps/db.py), generated from it (#590):
 names, types, defaults, constraints and indexes as they are, so an existing database
@@ -65,5 +65,54 @@ class StatusLink(Base):
     tenant_key: Mapped[str] = mapped_column(Text)
     link_id: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+# What each customer sees (#818): chosen on Share… or the Admin page by NWO or an
+# admin; keyed like status_links by the case-folded tenant name.  No rows: all.
+
+
+class TenantDeviceRole(Base):
+    """A device role (case-folded) the tenant's status page and mails count."""
+
+    __tablename__ = "tenant_device_roles"
+    __table_args__ = (PrimaryKeyConstraint("tenant_key", "role", name="tenant_device_roles_pkey"),)
+
+    tenant_key: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(Text)
+    set_by: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''::text"))
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class TenantSite(Base):
+    """A site (the board row's Nautobot location id) the tenant's page and mails show."""
+
+    __tablename__ = "tenant_sites"
+    __table_args__ = (PrimaryKeyConstraint("tenant_key", "site_id", name="tenant_sites_pkey"),)
+
+    tenant_key: Mapped[str] = mapped_column(Text)
+    site_id: Mapped[str] = mapped_column(Text)
+    set_by: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''::text"))
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class TenantSiteLevel(Base):
+    """The customer's own last level at a site, as their page counts it: their mails
+    follow it, not the site's level (#818)."""
+
+    __tablename__ = "tenant_site_levels"
+    __table_args__ = (
+        PrimaryKeyConstraint("tenant_key", "site_id", name="tenant_site_levels_pkey"),
+    )
+
+    tenant_key: Mapped[str] = mapped_column(Text)
+    site_id: Mapped[str] = mapped_column(Text)
+    alert_level: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

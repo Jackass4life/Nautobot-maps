@@ -24,6 +24,7 @@ from app.services import inventory_service as inventory
 from app.services import maintenance_service as maintenance
 from app.services import neighbours_service as neighbours
 from app.services import notify_service as notify
+from app.services import tenant_visibility_service as visibility
 from app.services import webhooks_service as webhooks
 from app.services import wireless_service as wireless
 from app.utils import timeutil
@@ -558,6 +559,44 @@ def device_kinds(counted: list[dict], down: list[dict]) -> dict:
         "down_access_point_count": down_access_points,
         "down_network_device_count": len(down) - down_access_points,
     }
+
+
+def role_counts(devices: list[dict]) -> dict[str, int]:
+    """``{role: devices}`` for *devices*, a stack's members each counted."""
+    counts: dict[str, int] = {}
+    for device in devices:
+        role = (device.get("role") or "").strip()
+        if role:
+            counts[role] = counts.get(role, 0) + 1
+    return counts
+
+
+def tenant_maintenance_drops(
+    scopes: dict,
+    tenant_alerts: dict,
+    devices: list[dict],
+    maintenance_devices: list[dict],
+    location_type: str | None,
+    override_map: dict,
+    tier: str,
+) -> list[str]:
+    """The tenants (with roles of their own) whose level is lower only because their
+    devices went into maintenance: planned, so not a recovery to mail (#818)."""
+    dropped = []
+    for tenant, scoped in tenant_alerts.items():
+        roles = set(scopes.get(tenant) or [])
+        held = [d for d in maintenance_devices if (d.get("role") or "").strip().casefold() in roles]
+        if not held:
+            continue
+        theirs = [d for d in devices if (d.get("role") or "").strip().casefold() in roles]
+        with_them = compute_alert_level(
+            theirs + held, location_type, override_map=override_map, tier=tier
+        )
+        if notify.LEVEL_RANK.get(with_them.get("level"), 0) > notify.LEVEL_RANK.get(
+            scoped.get("alert_level"), 0
+        ):
+            dropped.append(tenant)
+    return dropped
 
 
 def tenant_scoped_alerts(
@@ -1726,6 +1765,7 @@ async def record_site_level_changes(
     sites: dict[str, dict] | None = None,
     quiet_sites: set[str] | None = None,
     level_keys: dict[str, tuple[str, str]] | None = None,
+    quiet_tenants: set[tuple[str, str]] | None = None,
 ) -> int:
     """Remember each site's alert level and log the changes, for the alert feed (#180).
 
@@ -1737,7 +1777,8 @@ async def record_site_level_changes(
     *levels* maps site id to ``(site_name, alert_level)``.  A site seen for the
     first time only gets its level stored: a new database or a newly added site
     is not a change.  A change that should be notified is queued in the same
-    transaction (*sites*: each site's board row, for the message; #282).  The rows are locked in site order, so two builds running
+    transaction (*sites*: each site's board row, for the message; #282); so are the
+    customers' mails, which follow each customer's own level (#818).  The rows are locked in site order, so two builds running
     at once neither deadlock nor log the same change twice.  Returns the number
     of changes logged.
     """
@@ -1746,10 +1787,27 @@ async def record_site_level_changes(
     changes = 0
     async with aconnection.connect() as conn, conn.transaction():
         previous = await board_store.lock_site_levels(conn, list(levels))
+        # For the customers' mails: each site's level before, and those only edited.
+        levels_before: dict[str, str | None] = {}
+        edited_sites: set[str] = set()
         for site_id in sorted(levels):
             site_name, level = levels[site_id]
             criticality_key, down_key = (level_keys or {}).get(site_id, (None, None))
             before = previous.get(site_id)
+            levels_before[site_id] = before["alert_level"] if before is not None else None
+            # Only the criticality changed, the same devices down: an edit, not news
+            # (#377), for the site and for each customer's own level there (#818).
+            # Unknown before (the first build after the upgrade): notified as before,
+            # so a real outage then still pages.
+            edited = (
+                before is not None
+                and criticality_key is not None
+                and before["criticality_key"] is not None
+                and before["criticality_key"] != criticality_key
+                and before["down_key"] == down_key
+            )
+            if edited:
+                edited_sites.add(site_id)
             if before is None:
                 await board_store.insert_site_level(
                     conn, site_id, site_name, level, checked_at, criticality_key, down_key
@@ -1761,15 +1819,6 @@ async def record_site_level_changes(
             if before["alert_level"] != level:
                 await board_store.record_site_level_change(
                     conn, site_id, site_name, before["alert_level"], level, checked_at
-                )
-                # Only the criticality changed, the same devices down: an edit, not
-                # news (#377).  Unknown before (the first build after the upgrade):
-                # notified as before, so a real outage then still pages.
-                edited = (
-                    criticality_key is not None
-                    and before["criticality_key"] is not None
-                    and before["criticality_key"] != criticality_key
-                    and before["down_key"] == down_key
                 )
                 if not edited:
                     await notify.enqueue_change(
@@ -1784,6 +1833,15 @@ async def record_site_level_changes(
                 changes += 1
             if keys_changed:
                 await board_store.set_site_level_keys(conn, site_id, criticality_key, down_key)
+        # The level each row has this build: the board's (an access point alone is ok).
+        rows = {
+            site_id: {**row, "alert_level": levels[site_id][1]}
+            for site_id, row in (sites or {}).items()
+            if site_id in levels
+        }
+        await notify.enqueue_customer_changes(
+            conn, levels_before, rows, checked_at, quiet_sites, edited_sites, quiet_tenants
+        )
     return changes
 
 
@@ -1874,6 +1932,8 @@ async def build_alert_board_payload(
     # Sites whose level dropped only because devices went into maintenance:
     # that drop is planned, not a recovery to notify.
     quiet_sites: set[str] = set()
+    # The same per customer with roles of their own: (tenant key, site id) (#818).
+    quiet_tenants: set[tuple[str, str]] = set()
     # Since when each device is down (#286): read once, written once after the loop.
     # Virtual chassis id -> its members and lead (#402, #405); empty: no stack is named.
     stacks: dict[str, dict] = {}
@@ -1888,6 +1948,9 @@ async def build_alert_board_payload(
     wireless_unknown = False
     # {device_id: (site_id, state row or None)} as this build saw them.
     next_device_states: dict[str, tuple[str, dict | None]] = {}
+    # The sites and device roles each customer sees (#818); None: unreadable, so
+    # every row is hidden from every customer this build.
+    chosen: dict | None = None
     try:
         read_conn, close_read = await aconnection.open_connection()
     except Exception as exc:
@@ -1950,6 +2013,13 @@ async def build_alert_board_payload(
             logger.opt(exception=True).warning(
                 "Could not read maintenance windows; no alert history or level changes this build: {}",
                 exc,
+            )
+        try:
+            chosen = await visibility.load(read_conn)
+        except Exception as exc:
+            logger.warning(
+                "Could not read what each customer sees; no customer sees a site this build: {}",
+                type(exc).__name__,
             )
         finally:
             await close_read()
@@ -2424,7 +2494,8 @@ async def build_alert_board_payload(
                     bulk_kwargs.get("override_map") or {},
                 )
             tenants = loc.get("tenants") or inventory.site_tenants(loc.get("tenant") or "", [])
-            tenant_scopes = loc.get("tenant_scopes") or {}
+            # The location's own scopes, then the roles chosen per customer (#818).
+            tenant_scopes = visibility.site_scopes(loc.get("tenant_scopes") or {}, tenants, chosen)
             tenant_alerts = tenant_scoped_alerts(
                 tenant_scopes,
                 tenants,
@@ -2437,6 +2508,19 @@ async def build_alert_board_payload(
                 bulk_kwargs.get("override_map") or {},
                 loc.get("tier") or "",
             )
+            if maintenance_devices and tenant_alerts:
+                quiet_tenants.update(
+                    (tenant, site_id)
+                    for tenant in tenant_maintenance_drops(
+                        tenant_scopes,
+                        tenant_alerts,
+                        devices,
+                        maintenance_devices,
+                        loc.get("location_type") or None,
+                        bulk_kwargs.get("override_map") or {},
+                        loc.get("tier") or "",
+                    )
+                )
             # "12 network · 40 APs" (#499), those in maintenance too; down
             # (#503) only the counted ones: none in a device or site window
             # (a site window leaves its devices counted, for the level).
@@ -2450,6 +2534,11 @@ async def build_alert_board_payload(
                     # Its own tenant first, then those linked by a Relationship (#238).
                     "tenants": tenants,
                     "tenant_alerts": tenant_alerts,
+                    # Those of its tenants who chose other sites (#818): not theirs to see.
+                    "tenant_hidden": visibility.hidden_from(site_id, tenants, chosen),
+                    # Its monitored devices per role, as Nautobot spells it: what a
+                    # customer's roles are chosen from (#818).
+                    "role_counts": role_counts([*devices, *pending_devices, *maintenance_devices]),
                     # Named on their status page (#555): only with the setting.
                     **(
                         {"tenant_devices": named}
@@ -2531,7 +2620,12 @@ async def build_alert_board_payload(
     if not persistence_unavailable and not maintenance_unknown and not wireless_unknown:
         try:
             await record_site_level_changes(
-                observed_levels, timeutil.iso_utc_now(), observed_sites, quiet_sites, level_keys
+                observed_levels,
+                timeutil.iso_utc_now(),
+                observed_sites,
+                quiet_sites,
+                level_keys,
+                quiet_tenants,
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Could not record site alert level changes: {}", exc)
