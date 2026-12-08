@@ -1,6 +1,8 @@
 """Ported from nautobot_maps/api/status.py (#604), its API under /api/v1. A tenant's status page and its API (#291; on FastAPI since #436)."""
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
 from loguru import logger
 
 from app.auth import permissions
@@ -11,8 +13,10 @@ from app.frontend import controller as frontend
 from app.services import alerts_service as alerts
 from app.services import inventory_service as inventory
 from app.services import legacy_auth as auth
+from app.services import scheduler
 from app.services import status_link_service as statuslinks
 from app.services import status_service as status
+from app.services import tenant_visibility_service as visibility
 from app.v1 import deps, sections
 from app.v1.common import dtos as common
 from app.v1.status_page import dtos
@@ -327,3 +331,68 @@ async def api_status_link_delete(tenant: str, db: AsyncDbSession):
             "message": "The link no longer works. Make a new one to share the tenant's status page again.",
         }
     )
+
+
+# --- What each customer sees (#818): NWO and admin choose it ---------------------
+
+Body = Annotated[object, Depends(deps.json_body)]
+
+
+async def _visibility(db, name: str, board: dict) -> dict:  # type: ignore[no-untyped-def]
+    sites, roles = await visibility.read(db, name)
+    return visibility.options(board, name, sites, roles)
+
+
+@router.get(
+    "/api/v1/tenants/{tenant:path}/visibility",
+    name="status.api_tenant_visibility",
+    response_model=dtos.TenantVisibility,
+    responses=NO_TENANT,
+    dependencies=[VIEW],
+)
+async def api_tenant_visibility(tenant: str, db: AsyncDbSession):
+    """Which of the tenant's sites, and which device roles there, its status page and
+    alarm mails show (#818): every site and role the tenant has (from the board),
+    each marked ``chosen``. None chosen: all, new ones too."""
+    name = await _tenant_or_404(db, tenant)
+    return deps.Json(await _visibility(db, name, await alerts.get_alert_board_data()))
+
+
+@router.put(
+    "/api/v1/tenants/{tenant:path}/visibility",
+    name="status.api_tenant_visibility_set",
+    response_model=dtos.TenantVisibility,
+    responses={
+        **NO_TENANT,
+        400: {"model": common.Error, "description": "A site not the tenant's, or an unknown role"},
+    },
+    dependencies=[MANAGE],
+    openapi_extra=deps.body_schema(dtos.TenantVisibilityChange),
+)
+async def api_tenant_visibility_set(tenant: str, db: AsyncDbSession, body: Body):
+    """Choose what the tenant's status page and alarm mails show (#818): ``sites``
+    (location ids of the tenant's sites) and device ``roles``; an empty list is all.
+    The whole choice each time. Applied when the board is next built, which starts now;
+    the customer's mails then follow their own sites and devices only."""
+    if not isinstance(body, dict):
+        raise deps.ApiError({"error": 'Send JSON: {"sites": [...], "roles": [...]}'}, 400)
+    sites, roles = body.get("sites", []), body.get("roles", [])
+    if not all(
+        isinstance(value, list) and all(isinstance(item, str) for item in value)
+        for value in (sites, roles)
+    ):
+        raise deps.ApiError({"error": "sites and roles must be lists of text"}, 400)
+    name = await _tenant_or_404(db, tenant)
+    board = await alerts.get_alert_board_data()
+    try:
+        await visibility.save(
+            db, name, board, sites, roles, await visibility.device_roles(db), _who()
+        )
+    except visibility.VisibilityError as exc:
+        raise deps.ApiError({"error": str(exc)}, 400) from None
+    await db.commit()
+    logger.info(
+        "What tenant {!r} sees set by {}: {} sites, {} roles", name, _who(), len(sites), len(roles)
+    )
+    await scheduler.board_changed()
+    return deps.Json(await _visibility(db, name, board))

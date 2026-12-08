@@ -41,6 +41,7 @@ from app.clients import http
 from app.core.settings import settings
 from app.db import aconnection
 from app.db import connection as db
+from app.repositories import tenant_visibility_repository as visibility_store
 from app.services import inventory_service as inventory
 from app.services import itsm_service as itsm
 from app.services import status_service as status
@@ -207,29 +208,22 @@ async def enqueue_change(
 
     *quiet_recovery*: the level dropped because devices went into
     maintenance (#283), which is planned, not a recovery to announce.
-    Returns how many rows were queued: one per configured channel, and one per
-    customer address (#707).
+    Returns how many rows were queued: one per configured channel.  Customers'
+    mails follow their own level, not the site's: ``enqueue_customer_changes``.
     """
     channels = configured_channels()
-    if not channels and not customer_mail_on():
+    if not channels:
         return 0
     tier = (site or {}).get("tier") or ""
-    if site_id and customer_mail_on() and not in_alarm(to_level, tier):
-        # Back up (or in maintenance) before a customer's alarm went out (#729):
-        # it never does, and no recovery follows.
-        await conn.execute(
-            "UPDATE notification_outbox SET status = 'cancelled' WHERE channel = %s "
-            "AND site_id = %s AND kind = 'alarm' AND status = 'pending'",
-            (CUSTOMER_CHANNEL, site_id),
-        )
     kind = event_kind(from_level, to_level, tier)
     if kind is None and site_id and dropped_below_minimum(from_level, to_level, tier):
         # The alarm went out under another threshold (the site's tier changed
         # since, #293): its end is still a recovery.
         row = (
             await conn.execute(
-                "SELECT kind FROM notification_outbox WHERE site_id = %s ORDER BY id DESC LIMIT 1",
-                (site_id,),
+                "SELECT kind FROM notification_outbox WHERE site_id = %s AND channel <> %s "
+                "ORDER BY id DESC LIMIT 1",
+                (site_id, CUSTOMER_CHANNEL),
             )
         ).fetchone()
         if row is not None and row["kind"] == "alarm":
@@ -238,32 +232,160 @@ async def enqueue_change(
         return 0
     site = site or {"id": site_id}
     queued = 0
-    if channels and tenant_matches(status.site_tenants(site)):
+    if tenant_matches(status.site_tenants(site)):
         payload = json.dumps(
             build_event(kind, from_level, to_level, site, changed_at), sort_keys=True
         )
         for channel in channels:
             await _queue(conn, channel, kind, site_id, payload, changed_at)
         queued += len(channels)
-    if customer_mail_on():
-        last = await _last_customer_mails(conn, site_id)
-        for recipient, payload, delay in await customer_events(
-            conn, kind, from_level, to_level, site, changed_at
-        ):
-            before = last.get(recipient.lower())
-            alarm_out = before is not None and before["kind"] == "alarm"
-            if kind == "alarm":
-                # One alarm per outage (#729): not while one waits or went out.
-                if alarm_out and before["status"] in ("pending", "sent"):
-                    continue
-                due = (timeutil.parse_iso_datetime(changed_at) or _now()) + timedelta(minutes=delay)
-            else:
-                # A recovery only for an alarm the customer got.
-                if not (alarm_out and before["status"] == "sent"):
-                    continue
-                due = None
-            await _queue(conn, CUSTOMER_CHANNEL, kind, site_id, payload, changed_at, recipient, due)
-            queued += 1
+    return queued
+
+
+async def _customer_addresses(
+    conn: aconnection.Connection,
+) -> dict[str, dict[str, tuple[str, int]]]:
+    """``{tenant key: {lowercase address: (address, wait in minutes)}}`` from the active
+    status tokens with addresses (#707), each address with the shortest wait of its
+    tenant's tokens (#729)."""
+    rows = (
+        await conn.execute(
+            "SELECT tenant, notify_email, notify_after_minutes FROM api_tokens "
+            "WHERE role = 'status' "
+            "AND notify_email <> '' AND revoked_at IS NULL "
+            "AND (expires_at IS NULL OR expires_at > %s)",
+            (_now(),),
+        )
+    ).fetchall()
+    found: dict[str, dict[str, tuple[str, int]]] = {}
+    for row in rows:
+        key = (row["tenant"] or "").strip().casefold()
+        if not key:
+            continue
+        # None: saved without a wait, at once.
+        wait = row["notify_after_minutes"] or 0
+        addresses = found.setdefault(key, {})
+        for address in (part.strip() for part in row["notify_email"].split(",")):
+            if not address:
+                continue
+            spelled, before = addresses.get(address.lower(), (address, wait))
+            addresses[address.lower()] = (spelled, min(wait, before))
+    return found
+
+
+async def enqueue_customer_changes(
+    conn: aconnection.Connection,
+    before: dict[str, str | None],
+    sites: dict[str, dict],
+    changed_at: str,
+    quiet_sites: set[str] | None = None,
+    edited_sites: set[str] | None = None,
+) -> int:
+    """Queue the customers' mails for this build, in the caller's transaction (#818).
+
+    Each customer with addresses (their status tokens') is mailed about a site when
+    *their own* level there crosses the threshold: of the device roles they see, at the
+    sites they see (``status.customer_level``); a change of the site's level that
+    isn't theirs (another customer's devices, a role or site they weren't given)
+    mails nobody.  Their last level is kept per site (``tenant_site_levels``); without
+    one yet, the site's level before this build (*before*; None: a new site) stands
+    in, so the first build after the upgrade sends nothing new.  *sites*: each site's
+    board row with its level this build; *quiet_sites*: dropped into maintenance
+    (no recovery); *edited_sites*: only a criticality edit changed them (#377).
+    Returns how many mails were queued."""
+    if not customer_mail_on() or not sites:
+        return 0
+    addresses = await _customer_addresses(conn)
+    if not addresses:
+        return 0
+    levels: dict[tuple[str, str], tuple[str, str | None]] = {}
+    for site_id, row in sites.items():
+        for tenant in status.site_tenants(row):
+            key = tenant.strip().casefold()
+            if key in addresses:
+                levels[(key, site_id)] = (tenant, status.customer_level(row, tenant))
+    if not levels:
+        return 0
+    stored = await visibility_store.lock_levels(
+        conn, sorted({key for key, _ in levels}), sorted({site for _, site in levels})
+    )
+    queued = 0
+    for (key, site_id), (tenant, level) in sorted(levels.items()):
+        previous = stored.get((key, site_id))
+        if level is None:
+            # Not theirs to see now: forgotten, so it starts afresh if it is again.
+            if previous is not None:
+                await visibility_store.forget_level(conn, key, site_id)
+            continue
+        if previous == level:
+            continue
+        await visibility_store.set_level(conn, key, site_id, level, changed_at)
+        if previous is None:
+            previous = before.get(site_id)
+        if previous is None or previous == level or site_id in (edited_sites or ()):
+            continue
+        queued += await _enqueue_customer(
+            conn,
+            tenant,
+            addresses[key],
+            previous,
+            level,
+            sites[site_id],
+            changed_at,
+            quiet_recovery=site_id in (quiet_sites or ()),
+        )
+    return queued
+
+
+async def _enqueue_customer(
+    conn: aconnection.Connection,
+    tenant: str,
+    addresses: dict[str, tuple[str, int]],
+    from_level: str,
+    to_level: str,
+    site: dict,
+    changed_at: str,
+    quiet_recovery: bool = False,
+) -> int:
+    """One customer's mails for their level's change at *site*: the rules of #707 and
+    #729 (one alarm per outage, the wait, a recovery only after a sent alarm)."""
+    site_id = site.get("id") or ""
+    tier = site.get("tier") or ""
+    if not in_alarm(to_level, tier):
+        # Back up (or in maintenance) before their alarm went out (#729): it never
+        # does, and no recovery follows.
+        await conn.execute(
+            "UPDATE notification_outbox SET status = 'cancelled' WHERE channel = %s "
+            "AND site_id = %s AND kind = 'alarm' AND status = 'pending' "
+            "AND lower(recipient) = ANY(%s)",
+            (CUSTOMER_CHANNEL, site_id, sorted(addresses)),
+        )
+    kind = event_kind(from_level, to_level, tier)
+    if kind is None and dropped_below_minimum(from_level, to_level, tier):
+        kind = "recovery"  # sent only to those whose last mail was a sent alarm
+    if kind is None or (quiet_recovery and kind == "recovery"):
+        return 0
+    last = await _last_customer_mails(conn, site_id)
+    payload = json.dumps(
+        await customer_event_for(conn, kind, from_level, to_level, site, changed_at, tenant),
+        sort_keys=True,
+    )
+    queued = 0
+    for lowered, (recipient, delay) in sorted(addresses.items()):
+        before = last.get(lowered)
+        alarm_out = before is not None and before["kind"] == "alarm"
+        if kind == "alarm":
+            # One alarm per outage (#729): not while one waits or went out.
+            if alarm_out and before["status"] in ("pending", "sent"):
+                continue
+            due = (timeutil.parse_iso_datetime(changed_at) or _now()) + timedelta(minutes=delay)
+        else:
+            # A recovery only for an alarm the customer got.
+            if not (alarm_out and before["status"] == "sent"):
+                continue
+            due = None
+        await _queue(conn, CUSTOMER_CHANNEL, kind, site_id, payload, changed_at, recipient, due)
+        queued += 1
     return queued
 
 
@@ -308,68 +430,26 @@ async def _queue(
     )
 
 
-async def customer_events(
+async def customer_event_for(
     conn: aconnection.Connection,
     kind: str,
     from_level: str,
     to_level: str,
     site: dict,
     changed_at: str,
-) -> list[tuple[str, str, int]]:
-    """``(address, payload, minutes)`` for each customer address to mail about *site*
-    (#707): those of the active status tokens of the site's tenants (case-folded, as
-    the status page matches them), one per address, with the shortest wait of its
-    tokens before an alarm (#729). The payload holds what the customer's status page
-    shows about the site, and only that (#763): ``status.tenant_site``, the page's own
-    entry, with its circuits; no IPs, roles, cases or board."""
-    tenants = {tenant.strip().casefold(): tenant for tenant in status.site_tenants(site)}
-    if not tenants:
-        return []
-    rows = (
-        await conn.execute(
-            "SELECT tenant, notify_email, notify_after_minutes FROM api_tokens "
-            "WHERE role = 'status' "
-            "AND notify_email <> '' AND revoked_at IS NULL "
-            "AND (expires_at IS NULL OR expires_at > %s)",
-            (_now(),),
-        )
-    ).fetchall()
-    # Each address, the site's tenants it is a customer of, and its wait.
-    addresses: dict[str, tuple[str, list[str]]] = {}
-    waits: dict[str, int] = {}
-    for row in rows:
-        key = (row["tenant"] or "").strip().casefold()
-        if key not in tenants:
-            continue
-        # None: saved without a wait, at once.
-        wait = row["notify_after_minutes"] or 0
-        for address in (part.strip() for part in row["notify_email"].split(",")):
-            if not address:
-                continue
-            spelled, its_tenants = addresses.setdefault(address.lower(), (address, []))
-            if tenants[key] not in its_tenants:
-                its_tenants.append(tenants[key])
-            waits[address.lower()] = min(wait, waits.get(address.lower(), wait))
-    if not addresses:
-        return []
-    links = await _status_links(
-        conn, sorted({t.casefold() for _, ts in addresses.values() for t in ts})
+    tenant: str,
+) -> dict:
+    """A customer mail's content for *tenant* (#707): what their status page shows
+    about the site, and only that (#763): ``status.tenant_site``, the page's own
+    entry, with its circuits; no IPs, roles, cases or board.  *from_level* and
+    *to_level* are the customer's own (#818)."""
+    links = await _status_links(conn, [tenant.casefold()])
+    entry = status.tenant_site(site, tenant, changed_at)
+    if entry is not None:
+        entry["circuits"] = await _site_circuits(conn, tenant, site)
+    return customer_event(
+        kind, from_level, to_level, site, changed_at, [tenant], links, {tenant: entry}
     )
-    # The row's level is the one it changed to; each tenant's page entry (#763).
-    row = {**site, "alert_level": to_level}
-    pages = {}
-    for tenant in sorted({t for _, ts in addresses.values() for t in ts}):
-        entry = status.tenant_site(row, tenant, changed_at)
-        if entry is not None:
-            entry["circuits"] = await _site_circuits(conn, tenant, row)
-        pages[tenant] = entry
-    found = []
-    for lowered, (spelled, its_tenants) in addresses.items():
-        event = customer_event(
-            kind, from_level, to_level, site, changed_at, its_tenants, links, pages
-        )
-        found.append((spelled, json.dumps(event, sort_keys=True), waits[lowered]))
-    return found
 
 
 async def _site_circuits(conn: aconnection.Connection, tenant: str, row: dict) -> list[dict]:
@@ -413,10 +493,11 @@ def customer_event(
     site_id = site.get("id") or ""
     return {
         "id": hashlib.sha256(
-            f"{site_id}|{changed_at}|{from_level}|{to_level}".encode()
+            f"{site_id}|{changed_at}|{from_level}|{to_level}|{'|'.join(tenants)}".encode()
         ).hexdigest()[:32],
         "type": kind,
         "changed_at": changed_at,
+        # The customer's own level (#818), not the site's.
         "level": to_level,
         "previous_level": from_level,
         "site": {

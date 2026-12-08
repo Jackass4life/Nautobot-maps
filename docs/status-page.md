@@ -50,6 +50,15 @@ The link looks like `https://maps.example.com/status/q3Vx9…#key=nmt_…`. It i
 - **No more status page for this customer?** **Share…** → **Delete link…**. Customers using the link lose access at once; **Create customer link** makes a new one later.
 - **Stop one person's access?** Revoke their key on the **Admin** page ([how links and keys work](#who-can-see-it)).
 
+### Choosing what a customer sees
+
+By default a customer sees every site whose tenant they are in Nautobot, and every monitored device there. To show less, open **Share…** (or Admin → **Customer views**, which lists every customer with a link) and click **What they see…** (#818):
+
+- **Sites:** untick **All sites**, then tick the sites they may see. A site that becomes theirs in Nautobot later isn't shown until you add it.
+- **Devices:** untick **All monitored devices**, then tick the device roles they may see, e.g. only **Router** for one customer, **Router** and **Access Point** for another. Each role shows how many monitored devices it has at their sites.
+
+**Save** applies it to the status page, its API and their [alarm mails](notifications.md#customers) within a minute (the board is rebuilt at once). The line above the button sums it up: "All sites · all devices", "3 of 12 sites · Router". A site or role that was chosen but that Nautobot no longer has for them is marked; untick it to drop it. Everyone with the link view (NWO, viewers of links) sees the summary; only NWO and admins change it. API: `GET`/`PUT /api/v1/tenants/<name>/visibility` with `{"sites": [location ids], "roles": [role names]}`; an empty list is all.
+
 ### Opening a customer's page yourself
 
 Click the customer's name on **Availability** or **Customers**. It opens in the app, with no link or key: `/customer/tenants/<name>` for account managers (the customer role), `/nwo/tenants/<name>` for NWO, `/tenants/<name>` for viewers and admins.
@@ -99,7 +108,7 @@ A site belongs to the tenant when it is the site's own tenant or one linked by a
 
 ### Per-site device roles
 
-Set `TENANT_SCOPE_FIELD` to the name of a JSON custom field on Nautobot Locations to choose which device **roles** count for each tenant at each site:
+The simple way is **What they see…** ([above](#choosing-what-a-customer-sees)): one choice of roles per customer, for all their sites. For a choice per site, set `TENANT_SCOPE_FIELD` to the name of a JSON custom field on Nautobot Locations to choose which device **roles** count for each tenant at each site; where the field has an entry for a tenant, it wins over their choice in the app:
 
 ```json
 {"Acme Corp": ["Access Switch", "Firewall"]}
@@ -127,7 +136,8 @@ What to set in Nautobot, per device: its **Tenant** (Device → Edit → Tenancy
 
 - the site is on the tenant's page (its own tenant, or linked by a Relationship);
 - the device is monitored (it counts in "8 network devices · 6 access points": a primary IP, or listed by a wireless controller);
-- with `TENANT_SCOPE_FIELD` giving the tenant roles at that site, its role is one of them.
+- with roles chosen for the tenant ([What they see…](#choosing-what-a-customer-sees), or `TENANT_SCOPE_FIELD` at that site), its role is one of them;
+- the site is one of those chosen for the tenant, when any are.
 
 A device without a tenant, or with another one (yours, another customer's), is never named. Down, maintenance and "since" follow the counts: a device still within `ALERT_DELAY_SECONDS` is up, one in a maintenance window (or at a site in one) is in maintenance.
 

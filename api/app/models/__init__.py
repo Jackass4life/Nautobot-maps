@@ -3,7 +3,13 @@
 Everything but `item` is today's schema (#590), adopted as is.
 """
 
-from app.models.access import ApiToken, StatusLink
+from app.models.access import (
+    ApiToken,
+    StatusLink,
+    TenantDeviceRole,
+    TenantSite,
+    TenantSiteLevel,
+)
 from app.models.alerts import (
     AlertCase,
     AlertEvent,
@@ -64,6 +70,9 @@ __all__ = [
     "SiteAlertLevel",
     "SiteLevelChange",
     "StatusLink",
+    "TenantDeviceRole",
+    "TenantSite",
+    "TenantSiteLevel",
     "WebhookDeviceAlert",
     "WirelessApNeighbour",
     "WirelessApStatus",

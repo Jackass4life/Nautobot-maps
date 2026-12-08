@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from app.core.settings import settings
 from app.services import inventory_service as inventory
+from app.services import tenant_visibility_service as visibility
 from app.utils import timeutil
 
 # Board level -> what the page says.
@@ -167,10 +168,11 @@ def site_circuits(
 def tenant_site(row: dict, tenant: str, checked_at: str) -> dict | None:
     """*tenant*'s entry for one board row, as its status page shows it (the page's and
     the customer mail's, #763); None when the row isn't the tenant's or has nothing
-    monitored for it. Without circuits: ``site_circuits`` adds them."""
+    monitored for it, or the tenant was given other sites (#818). Without circuits:
+    ``site_circuits`` adds them."""
     wanted = tenant.strip().casefold()
     match = next((t for t in site_tenants(row) if t.casefold() == wanted), None)
-    if match is None:
+    if match is None or visibility.hidden(row, match):
         return None
     # Nothing monitored there (a region, a building), or no role matched this tenant.
     scoped = (row.get("tenant_alerts") or {}).get(match.casefold())
@@ -199,6 +201,21 @@ def tenant_site(row: dict, tenant: str, checked_at: str) -> dict | None:
     elif state == "maintenance":
         site["until"] = (row.get("maintenance") or {}).get("until")
     return site
+
+
+def customer_level(row: dict, tenant: str) -> str | None:
+    """*tenant*'s own level at the board *row*, as its status page counts it (#818):
+    of its chosen device roles (or the location's), else the site's; an access point
+    alone down is ``ok``, as for the site.  None when the site isn't theirs to see or
+    has nothing monitored for them: their mails follow this, not the site's level."""
+    if tenant_site(row, tenant, "") is None:
+        return None
+    scoped = (row.get("tenant_alerts") or {}).get(tenant.strip().casefold())
+    source = scoped if scoped is not None else row
+    level = source.get("alert_level") or "no_data"
+    if source.get("wireless_only") and level != "maintenance":
+        return "ok"
+    return level
 
 
 def tenant_status(

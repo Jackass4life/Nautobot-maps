@@ -725,6 +725,14 @@
             "title": "Physical Address",
             "type": "string"
           },
+          "role_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Its monitored devices per device role, as Nautobot spells it (#818).",
+            "title": "Role Counts",
+            "type": "object"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -748,7 +756,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/TenantAlert"
             },
-            "description": "TENANT_SCOPE_FIELD: the level for each tenant with its own device roles (lower-case name).",
+            "description": "The level for each tenant with its own device roles (lower-case name): TENANT_SCOPE_FIELD, or the roles chosen for the tenant (#818).",
             "title": "Tenant Alerts",
             "type": "object"
           },
@@ -773,6 +781,14 @@
           "tenant_group": {
             "title": "Tenant Group",
             "type": "string"
+          },
+          "tenant_hidden": {
+            "description": "The tenants (lower-case name) whose status page and mails leave this site out: they were given other sites (#818); ``*``: every tenant, the choices couldn't be read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tenant Hidden",
+            "type": "array"
           },
           "tenant_id": {
             "title": "Tenant Id",
@@ -5742,6 +5758,52 @@
         "title": "TenantStatus",
         "type": "object"
       },
+      "TenantVisibility": {
+        "additionalProperties": false,
+        "description": "What a customer's status page and alarm mails show (#818).",
+        "properties": {
+          "all_roles": {
+            "description": "No role chosen: every monitored device there.",
+            "title": "All Roles",
+            "type": "boolean"
+          },
+          "all_sites": {
+            "description": "No site chosen: every site of the tenant, new ones too.",
+            "title": "All Sites",
+            "type": "boolean"
+          },
+          "roles": {
+            "description": "The device roles at those sites, by name.",
+            "items": {
+              "$ref": "#/components/schemas/VisibilityRole"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "sites": {
+            "description": "The tenant's sites, by name.",
+            "items": {
+              "$ref": "#/components/schemas/VisibilitySite"
+            },
+            "title": "Sites",
+            "type": "array"
+          },
+          "tenant": {
+            "description": "The tenant, as Nautobot spells it.",
+            "title": "Tenant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant",
+          "all_sites",
+          "all_roles",
+          "sites",
+          "roles"
+        ],
+        "title": "TenantVisibility",
+        "type": "object"
+      },
       "Tenants": {
         "additionalProperties": false,
         "properties": {
@@ -5983,6 +6045,80 @@
           "dry_run"
         ],
         "title": "TokensPurged",
+        "type": "object"
+      },
+      "VisibilityRole": {
+        "additionalProperties": false,
+        "description": "A device role at the tenant's sites (#818).",
+        "properties": {
+          "chosen": {
+            "description": "Chosen: counted for the customer (with none chosen, all are).",
+            "title": "Chosen",
+            "type": "boolean"
+          },
+          "devices": {
+            "description": "Monitored devices of this role at the tenant's sites.",
+            "title": "Devices",
+            "type": "integer"
+          },
+          "known": {
+            "description": "False: saved, but no device of the tenant's sites has it now.",
+            "title": "Known",
+            "type": "boolean"
+          },
+          "role": {
+            "description": "As Nautobot spells it; lower case for a saved role it no longer has.",
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "devices",
+          "chosen",
+          "known"
+        ],
+        "title": "VisibilityRole",
+        "type": "object"
+      },
+      "VisibilitySite": {
+        "additionalProperties": false,
+        "description": "One of the tenant's sites (#818).",
+        "properties": {
+          "chosen": {
+            "description": "Chosen: the customer sees it (with no site chosen, all are seen).",
+            "title": "Chosen",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The site's Nautobot location id.",
+            "title": "Id",
+            "type": "string"
+          },
+          "known": {
+            "description": "False: saved, but no longer the tenant's on the board.",
+            "title": "Known",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Empty for a saved site Nautobot no longer has.",
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where it is, e.g. EMEA \u203a DNK.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "chosen",
+          "known"
+        ],
+        "title": "VisibilitySite",
         "type": "object"
       },
       "WebhookResult": {
@@ -11921,6 +12057,230 @@
           }
         },
         "summary": "A tenant's status page, by its name, for those signed in with ``tenant:status:view`` (customer, viewer, NWO, admin): the same answer as ``/api/v1/status/<id>``, with no link involved, so none is shown or made. Capitals don't matter; a tenant Nautobot doesn't have answers 404.",
+        "tags": [
+          "Status page"
+        ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/visibility": {
+      "get": {
+        "description": "Which of the tenant's sites, and which device roles there, its status page and\nalarm mails show (#818): every site and role the tenant has (from the board),\neach marked ``chosen``. None chosen: all, new ones too.",
+        "operationId": "getTenantVisibility",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantVisibility"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Bad input"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not signed in"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The role is too low"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The role is too low"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No such tenant, or no link"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such tenant, or no link"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No database"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No database"
+          }
+        },
+        "summary": "Which of the tenant's sites, and which device roles there, its status page and alarm mails show: every site and role the tenant has (from the board), each marked ``chosen``. None chosen: all, new ones too.",
+        "tags": [
+          "Status page"
+        ]
+      },
+      "put": {
+        "description": "Choose what the tenant's status page and alarm mails show (#818): ``sites``\n(location ids of the tenant's sites) and device ``roles``; an empty list is all.\nThe whole choice each time. Applied when the board is next built, which starts now;\nthe customer's mails then follow their own sites and devices only.",
+        "operationId": "putTenantVisibilitySet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "The whole choice: what isn't listed any more is no longer chosen.",
+                "properties": {
+                  "roles": {
+                    "description": "Device roles (capitals don't matter); empty: all.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "title": "Roles",
+                    "type": "array"
+                  },
+                  "sites": {
+                    "description": "Site (location) ids; empty: all the tenant's sites.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "title": "Sites",
+                    "type": "array"
+                  }
+                },
+                "title": "TenantVisibilityChange",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantVisibility"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "A site not the tenant's, or an unknown role"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A site not the tenant's, or an unknown role"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not signed in"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The role is too low"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The role is too low"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No such tenant, or no link"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such tenant, or no link"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No database"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No database"
+          }
+        },
+        "summary": "Choose what the tenant's status page and alarm mails show: ``sites`` (location ids of the tenant's sites) and device ``roles``; an empty list is all. The whole choice each time. Applied when the board is next built, which starts now; the customer's mails then follow their own sites and devices only.",
         "tags": [
           "Status page"
         ]

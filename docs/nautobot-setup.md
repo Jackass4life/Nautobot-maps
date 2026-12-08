@@ -23,7 +23,7 @@ Each item says **where** to set it, **what it does**, and the **app setting** it
 | A device's own alarm level | Device → custom field **criticality** | `DEVICE_CRITICALITY_FIELD` |
 | A customer to see a device by name | Device → **Tenant** | `STATUS_PAGE_TENANT_DEVICES=true` |
 | A customer to see their circuits | Circuit → **Tenant**, status **Active** | — |
-| A customer to see only some roles at a shared site | Location → custom field **tenant_scope** (JSON) | `TENANT_SCOPE_FIELD` |
+| A customer to see only some roles at one site (for all their sites: **What they see…** in the app, nothing in Nautobot) | Location → custom field **tenant_scope** (JSON) | `TENANT_SCOPE_FIELD` |
 | Access points counted apart | Device → **Role** `Access Point` | `ACCESS_POINT_ROLES` |
 | One board row per site, not per floor | **Location types** (e.g. Site › Building › Floor) | `ALERT_BOARD_SITE_LOCATION_TYPE` |
 | Old or planned things hidden | Location / Device → **Status**, **Tags** | `ALERT_BOARD_EXCLUDED_*` |

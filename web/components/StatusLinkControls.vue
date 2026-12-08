@@ -1,7 +1,8 @@
 <!-- "Share…" next to a tenant on Availability (#530): its status page link.
      status:links:view (NWO, admin): the link, to copy.  status:links:manage:
      a customer link (a status token with the tenant's page, the key shown once),
-     replacing a link that leaked, deleting it (#695).  The tenant's name opens
+     replacing a link that leaked, deleting it (#695), and what the customer sees:
+     which sites and device roles (#818).  The tenant's name opens
      its status in the app. -->
 <script setup lang="ts">
 import {
@@ -182,7 +183,7 @@ onBeforeUnmount(() => clearTimeout(confirmTimer));
     >
     <template #content>
       <div
-        class="share-status-panel w-80 space-y-3 p-3 text-sm"
+        class="share-status-panel max-h-[80vh] w-80 space-y-3 overflow-y-auto p-3 text-sm"
         role="group"
         :aria-label="`Share ${tenant}'s status page`"
       >
@@ -209,6 +210,11 @@ onBeforeUnmount(() => clearTimeout(confirmTimer));
           </div>
         </section>
 
+        <!-- What the page and the mails show (#818): everyone here reads it, NWO chooses. -->
+        <section class="share-visibility border-t border-default pt-3">
+          <TenantVisibility :tenant="tenant" />
+        </section>
+
         <template v-if="manage">
           <section v-if="!made" class="space-y-2 border-t border-default pt-3">
             <p class="text-muted"
@@ -227,8 +233,9 @@ onBeforeUnmount(() => clearTimeout(confirmTimer));
               aria-describedby="share-notify-hint"
             />
             <p id="share-notify-hint" class="text-xs text-muted"
-              >Mailed when one of {{ tenant }}'s sites goes into alarm or recovers; several
-              separated by commas. To change it, revoke the key and make a new link.</p
+              >Mailed when one of the sites they see goes into alarm or recovers, for the devices
+              they see; several separated by commas. To change it, revoke the key and make a new
+              link.</p
             >
             <div v-if="notifyEmail.trim()" class="flex items-center gap-2">
               <USelect

@@ -1296,6 +1296,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenant}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which of the tenant's sites, and which device roles there, its status page and alarm mails show: every site and role the tenant has (from the board), each marked ``chosen``. None chosen: all, new ones too.
+         * @description Which of the tenant's sites, and which device roles there, its status page and
+         *     alarm mails show (#818): every site and role the tenant has (from the board),
+         *     each marked ``chosen``. None chosen: all, new ones too.
+         */
+        get: operations["getTenantVisibility"];
+        /**
+         * Choose what the tenant's status page and alarm mails show: ``sites`` (location ids of the tenant's sites) and device ``roles``; an empty list is all. The whole choice each time. Applied when the board is next built, which starts now; the customer's mails then follow their own sites and devices only.
+         * @description Choose what the tenant's status page and alarm mails show (#818): ``sites``
+         *     (location ids of the tenant's sites) and device ``roles``; an empty list is all.
+         *     The whole choice each time. Applied when the board is next built, which starts now;
+         *     the customer's mails then follow their own sites and devices only.
+         */
+        put: operations["putTenantVisibilitySet"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -1943,6 +1972,13 @@ export interface components {
             parent_id: string;
             /** Physical Address */
             physical_address: string;
+            /**
+             * Role Counts
+             * @description Its monitored devices per device role, as Nautobot spells it (#818).
+             */
+            role_counts?: {
+                [key: string]: number;
+            };
             /** Slug */
             slug: string;
             /** Status */
@@ -1953,7 +1989,7 @@ export interface components {
             tenant: string;
             /**
              * Tenant Alerts
-             * @description TENANT_SCOPE_FIELD: the level for each tenant with its own device roles (lower-case name).
+             * @description The level for each tenant with its own device roles (lower-case name): TENANT_SCOPE_FIELD, or the roles chosen for the tenant (#818).
              */
             tenant_alerts: {
                 [key: string]: components["schemas"]["TenantAlert"];
@@ -1971,6 +2007,11 @@ export interface components {
             };
             /** Tenant Group */
             tenant_group: string;
+            /**
+             * Tenant Hidden
+             * @description The tenants (lower-case name) whose status page and mails leave this site out: they were given other sites (#818); ``*``: every tenant, the choices couldn't be read.
+             */
+            tenant_hidden?: string[];
             /** Tenant Id */
             tenant_id: string;
             /**
@@ -4166,6 +4207,37 @@ export interface components {
              */
             tenant: string;
         };
+        /**
+         * TenantVisibility
+         * @description What a customer's status page and alarm mails show (#818).
+         */
+        TenantVisibility: {
+            /**
+             * All Roles
+             * @description No role chosen: every monitored device there.
+             */
+            all_roles: boolean;
+            /**
+             * All Sites
+             * @description No site chosen: every site of the tenant, new ones too.
+             */
+            all_sites: boolean;
+            /**
+             * Roles
+             * @description The device roles at those sites, by name.
+             */
+            roles: components["schemas"]["VisibilityRole"][];
+            /**
+             * Sites
+             * @description The tenant's sites, by name.
+             */
+            sites: components["schemas"]["VisibilitySite"][];
+            /**
+             * Tenant
+             * @description The tenant, as Nautobot spells it.
+             */
+            tenant: string;
+        };
         /** Tenants */
         Tenants: {
             /**
@@ -4267,6 +4339,63 @@ export interface components {
              * @description The tokens deleted (or, with dry_run, that would be), newest first.
              */
             tokens: components["schemas"]["Token"][];
+        };
+        /**
+         * VisibilityRole
+         * @description A device role at the tenant's sites (#818).
+         */
+        VisibilityRole: {
+            /**
+             * Chosen
+             * @description Chosen: counted for the customer (with none chosen, all are).
+             */
+            chosen: boolean;
+            /**
+             * Devices
+             * @description Monitored devices of this role at the tenant's sites.
+             */
+            devices: number;
+            /**
+             * Known
+             * @description False: saved, but no device of the tenant's sites has it now.
+             */
+            known: boolean;
+            /**
+             * Role
+             * @description As Nautobot spells it; lower case for a saved role it no longer has.
+             */
+            role: string;
+        };
+        /**
+         * VisibilitySite
+         * @description One of the tenant's sites (#818).
+         */
+        VisibilitySite: {
+            /**
+             * Chosen
+             * @description Chosen: the customer sees it (with no site chosen, all are seen).
+             */
+            chosen: boolean;
+            /**
+             * Id
+             * @description The site's Nautobot location id.
+             */
+            id: string;
+            /**
+             * Known
+             * @description False: saved, but no longer the tenant's on the board.
+             */
+            known: boolean;
+            /**
+             * Name
+             * @description Empty for a saved site Nautobot no longer has.
+             */
+            name: string;
+            /**
+             * Path
+             * @description Where it is, e.g. EMEA › DNK.
+             */
+            path: string;
         };
         /** WebhookResult */
         WebhookResult: {
@@ -8776,6 +8905,205 @@ export interface operations {
                     /**
                      * @example {
                      *       "error": "No board yet, it can't be read, or no database"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getTenantVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantVisibility"];
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Bad input"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Not signed in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The role is too low */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "The role is too low"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such tenant, or no link */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "No such tenant, or no link"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No database */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "No database"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putTenantVisibilitySet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Roles
+                     * @description Device roles (capitals don't matter); empty: all.
+                     */
+                    roles?: string[];
+                    /**
+                     * Sites
+                     * @description Site (location) ids; empty: all the tenant's sites.
+                     */
+                    sites?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantVisibility"];
+                };
+            };
+            /** @description A site not the tenant's, or an unknown role */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "A site not the tenant's, or an unknown role"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Not signed in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The role is too low */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "The role is too low"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such tenant, or no link */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "No such tenant, or no link"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No database */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "No database"
                      *     }
                      */
                     "application/json": components["schemas"]["Error"];

@@ -24,6 +24,7 @@ from app.services import inventory_service as inventory
 from app.services import maintenance_service as maintenance
 from app.services import neighbours_service as neighbours
 from app.services import notify_service as notify
+from app.services import tenant_visibility_service as visibility
 from app.services import webhooks_service as webhooks
 from app.services import wireless_service as wireless
 from app.utils import timeutil
@@ -558,6 +559,16 @@ def device_kinds(counted: list[dict], down: list[dict]) -> dict:
         "down_access_point_count": down_access_points,
         "down_network_device_count": len(down) - down_access_points,
     }
+
+
+def role_counts(devices: list[dict]) -> dict[str, int]:
+    """``{role: devices}`` for *devices*, a stack's members each counted."""
+    counts: dict[str, int] = {}
+    for device in devices:
+        role = (device.get("role") or "").strip()
+        if role:
+            counts[role] = counts.get(role, 0) + 1
+    return counts
 
 
 def tenant_scoped_alerts(
@@ -1737,7 +1748,8 @@ async def record_site_level_changes(
     *levels* maps site id to ``(site_name, alert_level)``.  A site seen for the
     first time only gets its level stored: a new database or a newly added site
     is not a change.  A change that should be notified is queued in the same
-    transaction (*sites*: each site's board row, for the message; #282).  The rows are locked in site order, so two builds running
+    transaction (*sites*: each site's board row, for the message; #282); so are the
+    customers' mails, which follow each customer's own level (#818).  The rows are locked in site order, so two builds running
     at once neither deadlock nor log the same change twice.  Returns the number
     of changes logged.
     """
@@ -1746,10 +1758,14 @@ async def record_site_level_changes(
     changes = 0
     async with aconnection.connect() as conn, conn.transaction():
         previous = await board_store.lock_site_levels(conn, list(levels))
+        # For the customers' mails: each site's level before, and those only edited.
+        levels_before: dict[str, str | None] = {}
+        edited_sites: set[str] = set()
         for site_id in sorted(levels):
             site_name, level = levels[site_id]
             criticality_key, down_key = (level_keys or {}).get(site_id, (None, None))
             before = previous.get(site_id)
+            levels_before[site_id] = before["alert_level"] if before is not None else None
             if before is None:
                 await board_store.insert_site_level(
                     conn, site_id, site_name, level, checked_at, criticality_key, down_key
@@ -1771,7 +1787,9 @@ async def record_site_level_changes(
                     and before["criticality_key"] != criticality_key
                     and before["down_key"] == down_key
                 )
-                if not edited:
+                if edited:
+                    edited_sites.add(site_id)
+                else:
                     await notify.enqueue_change(
                         conn,
                         site_id,
@@ -1784,6 +1802,15 @@ async def record_site_level_changes(
                 changes += 1
             if keys_changed:
                 await board_store.set_site_level_keys(conn, site_id, criticality_key, down_key)
+        # The level each row has this build: the board's (an access point alone is ok).
+        rows = {
+            site_id: {**row, "alert_level": levels[site_id][1]}
+            for site_id, row in (sites or {}).items()
+            if site_id in levels
+        }
+        await notify.enqueue_customer_changes(
+            conn, levels_before, rows, checked_at, quiet_sites, edited_sites
+        )
     return changes
 
 
@@ -1888,6 +1915,9 @@ async def build_alert_board_payload(
     wireless_unknown = False
     # {device_id: (site_id, state row or None)} as this build saw them.
     next_device_states: dict[str, tuple[str, dict | None]] = {}
+    # The sites and device roles each customer sees (#818); None: unreadable, so
+    # every row is hidden from every customer this build.
+    chosen: dict | None = None
     try:
         read_conn, close_read = await aconnection.open_connection()
     except Exception as exc:
@@ -1950,6 +1980,13 @@ async def build_alert_board_payload(
             logger.opt(exception=True).warning(
                 "Could not read maintenance windows; no alert history or level changes this build: {}",
                 exc,
+            )
+        try:
+            chosen = await visibility.load(read_conn)
+        except Exception as exc:
+            logger.warning(
+                "Could not read what each customer sees; no customer sees a site this build: {}",
+                type(exc).__name__,
             )
         finally:
             await close_read()
@@ -2424,7 +2461,8 @@ async def build_alert_board_payload(
                     bulk_kwargs.get("override_map") or {},
                 )
             tenants = loc.get("tenants") or inventory.site_tenants(loc.get("tenant") or "", [])
-            tenant_scopes = loc.get("tenant_scopes") or {}
+            # The location's own scopes, then the roles chosen per customer (#818).
+            tenant_scopes = visibility.site_scopes(loc.get("tenant_scopes") or {}, tenants, chosen)
             tenant_alerts = tenant_scoped_alerts(
                 tenant_scopes,
                 tenants,
@@ -2450,6 +2488,11 @@ async def build_alert_board_payload(
                     # Its own tenant first, then those linked by a Relationship (#238).
                     "tenants": tenants,
                     "tenant_alerts": tenant_alerts,
+                    # Those of its tenants who chose other sites (#818): not theirs to see.
+                    "tenant_hidden": visibility.hidden_from(site_id, tenants, chosen),
+                    # Its monitored devices per role, as Nautobot spells it: what a
+                    # customer's roles are chosen from (#818).
+                    "role_counts": role_counts([*devices, *pending_devices, *maintenance_devices]),
                     # Named on their status page (#555): only with the setting.
                     **(
                         {"tenant_devices": named}

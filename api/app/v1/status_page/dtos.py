@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from app.v1.common import dtos as common
 
@@ -106,3 +106,49 @@ class StatusLinkEntry(common.Answer):
 
 class StatusLinks(common.Answer):
     links: list[StatusLinkEntry]
+
+
+class VisibilitySite(common.Answer):
+    """One of the tenant's sites (#818)."""
+
+    id: str = Field(description="The site's Nautobot location id.")
+    name: str = Field(description="Empty for a saved site Nautobot no longer has.")
+    path: str = Field(description="Where it is, e.g. EMEA › DNK.")
+    chosen: bool = Field(
+        description="Chosen: the customer sees it (with no site chosen, all are seen)."
+    )
+    known: bool = Field(description="False: saved, but no longer the tenant's on the board.")
+
+
+class VisibilityRole(common.Answer):
+    """A device role at the tenant's sites (#818)."""
+
+    role: str = Field(
+        description="As Nautobot spells it; lower case for a saved role it no longer has."
+    )
+    devices: int = Field(description="Monitored devices of this role at the tenant's sites.")
+    chosen: bool = Field(
+        description="Chosen: counted for the customer (with none chosen, all are)."
+    )
+    known: bool = Field(description="False: saved, but no device of the tenant's sites has it now.")
+
+
+class TenantVisibility(common.Answer):
+    """What a customer's status page and alarm mails show (#818)."""
+
+    tenant: str = Field(description="The tenant, as Nautobot spells it.")
+    all_sites: bool = Field(description="No site chosen: every site of the tenant, new ones too.")
+    all_roles: bool = Field(description="No role chosen: every monitored device there.")
+    sites: list[VisibilitySite] = Field(description="The tenant's sites, by name.")
+    roles: list[VisibilityRole] = Field(description="The device roles at those sites, by name.")
+
+
+class TenantVisibilityChange(BaseModel):
+    """The whole choice: what isn't listed any more is no longer chosen."""
+
+    sites: list[str] = Field(
+        default_factory=list, description="Site (location) ids; empty: all the tenant's sites."
+    )
+    roles: list[str] = Field(
+        default_factory=list, description="Device roles (capitals don't matter); empty: all."
+    )
