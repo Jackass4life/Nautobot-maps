@@ -33,7 +33,11 @@ async def read(db: AsyncSession, key: str) -> tuple[list[str], list[str]]:
 
 
 async def replace(db: AsyncSession, key: str, sites: list[str], roles: list[str], who: str) -> None:
-    """The tenant's choice, whole: what isn't given any more is gone."""
+    """The tenant's choice, whole: what isn't given any more is gone.  Two saves at
+    once for one tenant take turns (a lock until the commit), so one wins whole."""
+    await _rows(
+        db, "SELECT pg_advisory_xact_lock(hashtext('tenant_visibility:' || :key))", {"key": key}
+    )
     await _rows(db, "DELETE FROM tenant_sites WHERE tenant_key = :key", {"key": key})
     await _rows(db, "DELETE FROM tenant_device_roles WHERE tenant_key = :key", {"key": key})
     if sites:
@@ -54,14 +58,17 @@ async def replace(db: AsyncSession, key: str, sites: list[str], roles: list[str]
 
 async def read_all(conn: aconnection.Connection) -> dict[str, dict[str, list[str]]]:
     """``{tenant key: {"sites": [...], "roles": [...]}}`` for every tenant with a choice."""
-    chosen: dict[str, dict[str, list[str]]] = {}
-    for row in (await conn.execute("SELECT tenant_key, site_id FROM tenant_sites")).fetchall():
-        chosen.setdefault(row["tenant_key"], {"sites": [], "roles": []})["sites"].append(
-            row["site_id"]
+    # One statement: both tables as one save left them, never half of another.
+    rows = (
+        await conn.execute(
+            "SELECT tenant_key, 'sites' AS kind, site_id AS value FROM tenant_sites "
+            "UNION ALL SELECT tenant_key, 'roles', role FROM tenant_device_roles"
         )
-    for row in (await conn.execute("SELECT tenant_key, role FROM tenant_device_roles")).fetchall():
-        chosen.setdefault(row["tenant_key"], {"sites": [], "roles": []})["roles"].append(
-            row["role"]
+    ).fetchall()
+    chosen: dict[str, dict[str, list[str]]] = {}
+    for row in rows:
+        chosen.setdefault(row["tenant_key"], {"sites": [], "roles": []})[row["kind"]].append(
+            row["value"]
         )
     return chosen
 

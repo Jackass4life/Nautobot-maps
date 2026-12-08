@@ -280,6 +280,7 @@ async def enqueue_customer_changes(
     changed_at: str,
     quiet_sites: set[str] | None = None,
     edited_sites: set[str] | None = None,
+    quiet_tenants: set[tuple[str, str]] | None = None,
 ) -> int:
     """Queue the customers' mails for this build, in the caller's transaction (#818).
 
@@ -289,9 +290,12 @@ async def enqueue_customer_changes(
     isn't theirs (another customer's devices, a role or site they weren't given)
     mails nobody.  Their last level is kept per site (``tenant_site_levels``); without
     one yet, the site's level before this build (*before*; None: a new site) stands
-    in, so the first build after the upgrade sends nothing new.  *sites*: each site's
-    board row with its level this build; *quiet_sites*: dropped into maintenance
-    (no recovery); *edited_sites*: only a criticality edit changed them (#377).
+    in when the customer sees the whole site (their level is the site's then), so the
+    first build after the upgrade sends nothing new; a customer with roles of their
+    own only gets their level stored then.  *sites*: each site's board row with its
+    level this build; *quiet_sites*: dropped into maintenance (no recovery), and
+    *quiet_tenants* ``(tenant key, site id)`` the same for a customer's own roles;
+    *edited_sites*: only a criticality edit changed them (#377).
     Returns how many mails were queued."""
     if not customer_mail_on() or not sites:
         return 0
@@ -312,18 +316,24 @@ async def enqueue_customer_changes(
     queued = 0
     for (key, site_id), (tenant, level) in sorted(levels.items()):
         previous = stored.get((key, site_id))
+        scoped = key in (sites[site_id].get("tenant_alerts") or {})
         if level is None:
-            # Not theirs to see now: forgotten, so it starts afresh if it is again.
+            # Not theirs to see now: forgotten, so it starts afresh if it is again,
+            # and an alarm still waiting for its time never goes out.
             if previous is not None:
                 await visibility_store.forget_level(conn, key, site_id)
+                await _cancel_pending_alarms(conn, tenant, site_id, addresses[key])
             continue
         if previous == level:
             continue
         await visibility_store.set_level(conn, key, site_id, level, changed_at)
-        if previous is None:
+        if previous is None and not scoped:
             previous = before.get(site_id)
         if previous is None or previous == level or site_id in (edited_sites or ()):
             continue
+        quiet = (
+            (key, site_id) in (quiet_tenants or ()) if scoped else site_id in (quiet_sites or ())
+        )
         queued += await _enqueue_customer(
             conn,
             tenant,
@@ -332,7 +342,7 @@ async def enqueue_customer_changes(
             level,
             sites[site_id],
             changed_at,
-            quiet_recovery=site_id in (quiet_sites or ()),
+            quiet_recovery=quiet,
         )
     return queued
 
@@ -354,18 +364,13 @@ async def _enqueue_customer(
     if not in_alarm(to_level, tier):
         # Back up (or in maintenance) before their alarm went out (#729): it never
         # does, and no recovery follows.
-        await conn.execute(
-            "UPDATE notification_outbox SET status = 'cancelled' WHERE channel = %s "
-            "AND site_id = %s AND kind = 'alarm' AND status = 'pending' "
-            "AND lower(recipient) = ANY(%s)",
-            (CUSTOMER_CHANNEL, site_id, sorted(addresses)),
-        )
+        await _cancel_pending_alarms(conn, tenant, site_id, addresses)
     kind = event_kind(from_level, to_level, tier)
     if kind is None and dropped_below_minimum(from_level, to_level, tier):
         kind = "recovery"  # sent only to those whose last mail was a sent alarm
     if kind is None or (quiet_recovery and kind == "recovery"):
         return 0
-    last = await _last_customer_mails(conn, site_id)
+    last = await _last_customer_mails(conn, site_id, tenant)
     payload = json.dumps(
         await customer_event_for(conn, kind, from_level, to_level, site, changed_at, tenant),
         sort_keys=True,
@@ -389,18 +394,41 @@ async def _enqueue_customer(
     return queued
 
 
-async def _last_customer_mails(conn: aconnection.Connection, site_id: str) -> dict[str, dict]:
-    """Each address's last customer mail about *site_id* (cancelled ones aside), by
-    lowercase address: its ``kind`` and ``status``."""
+# A customer mail is about these tenants (its payload's, #818): one address of two
+# customers at a shared site keeps each customer's outage apart.
+_FOR_TENANT = (
+    "EXISTS (SELECT 1 FROM jsonb_array_elements_text("
+    "coalesce(payload_json::jsonb -> 'tenants', '[]'::jsonb)) AS t(name) "
+    "WHERE lower(t.name) = lower(%s))"
+)
+
+
+async def _last_customer_mails(
+    conn: aconnection.Connection, site_id: str, tenant: str
+) -> dict[str, dict]:
+    """Each address's last customer mail about *site_id* for *tenant* (cancelled ones
+    aside), by lowercase address: its ``kind`` and ``status``."""
     rows = (
         await conn.execute(
             "SELECT DISTINCT ON (lower(recipient)) lower(recipient) AS address, kind, status "
             "FROM notification_outbox WHERE channel = %s AND site_id = %s "
-            "AND status <> 'cancelled' ORDER BY lower(recipient), id DESC",
-            (CUSTOMER_CHANNEL, site_id),
+            f"AND status <> 'cancelled' AND {_FOR_TENANT} ORDER BY lower(recipient), id DESC",
+            (CUSTOMER_CHANNEL, site_id, tenant),
         )
     ).fetchall()
     return {row["address"]: row for row in rows}
+
+
+async def _cancel_pending_alarms(
+    conn: aconnection.Connection, tenant: str, site_id: str, addresses: dict
+) -> None:
+    """*tenant*'s alarm mails about *site_id* still waiting for their time: never sent."""
+    await conn.execute(
+        "UPDATE notification_outbox SET status = 'cancelled' WHERE channel = %s "
+        "AND site_id = %s AND kind = 'alarm' AND status = 'pending' "
+        f"AND lower(recipient) = ANY(%s) AND {_FOR_TENANT}",
+        (CUSTOMER_CHANNEL, site_id, sorted(addresses), tenant),
+    )
 
 
 async def _queue(

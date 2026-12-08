@@ -101,11 +101,12 @@ def outbox():
     return [db.row_to_dict(row) for row in rows]
 
 
-def change(levels_before, levels_after, sites=None):
-    """Record two board builds: the first sets the levels, the second changes them."""
+def change(levels_before, levels_after, sites=None, first=None):
+    """Record two board builds: the first sets the levels, the second changes them.
+    *first*: the rows of the first build (none: only the site levels are stored)."""
     asyncio.run(
         alerts.record_site_level_changes(
-            {k: ("", v) for k, v in levels_before.items()}, "2026-10-09T11:00:00Z"
+            {k: ("", v) for k, v in levels_before.items()}, "2026-10-09T11:00:00Z", first
         )
     )
     asyncio.run(
@@ -708,6 +709,19 @@ class TestCustomerMailIsTheStatusPage:
         )
 
     @staticmethod
+    def change(row):
+        """Two builds with the row: every tenant OK, then as *row* says (#818: a
+        customer with roles of their own follows their own level from the first)."""
+        calm = {
+            **row,
+            "tenant_alerts": {
+                key: {**alert, "alert_level": "ok"}
+                for key, alert in row.get("tenant_alerts", {}).items()
+            },
+        }
+        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": row}, first={"loc-1": calm})
+
+    @staticmethod
     def body(mails, to):
         mail = next(mail for mail in mails if mail["To"] == to)
         return mail["Subject"], mail.get_body(("plain",)).get_content()
@@ -715,7 +729,7 @@ class TestCustomerMailIsTheStatusPage:
     def test_the_entry_is_the_pages(self, mail):
         self.token("acme", "Acme", "it@acme.example")
         row = self.shared_site()
-        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": row})
+        self.change(row)
         event = json.loads(outbox()[0]["payload_json"])
         page = status.tenant_site({**row, "alert_level": "critical"}, "Acme", NOW)
         assert event["status"] == [{"tenant": "Acme", **page}]
@@ -723,7 +737,7 @@ class TestCustomerMailIsTheStatusPage:
 
     def test_the_tenants_devices_by_name_never_anothers(self, mail):
         self.token("acme", "Acme", "it@acme.example")
-        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": self.shared_site()})
+        self.change(self.shared_site())
         assert asyncio.run(notify.send_pending()) == 1
         subject, body = self.body(mail["mails"], "it@acme.example")
         assert subject == "🔴 Aarhus HQ: Outage"
@@ -737,7 +751,7 @@ class TestCustomerMailIsTheStatusPage:
     def test_no_names_where_the_page_shows_none(self, mail, override_settings):
         override_settings(STATUS_PAGE_TENANT_DEVICES=False)
         self.token("acme", "Acme", "it@acme.example")
-        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": self.shared_site()})
+        self.change(self.shared_site())
         assert asyncio.run(notify.send_pending()) == 1
         _, body = self.body(mail["mails"], "it@acme.example")
         assert "Devices: 1 of 3 network devices down" in body and "acme-rtr" not in body
@@ -759,7 +773,7 @@ class TestCustomerMailIsTheStatusPage:
         }
         elsewhere = {**circuit, "circuit_id": "c2", "cid": "DK-TEL-2", "location_ids": ["loc-9"]}
         adb.call(inventory.write_circuits, [circuit, elsewhere])
-        change({"loc-1": "ok"}, {"loc-1": "critical"}, {"loc-1": self.shared_site()})
+        self.change(self.shared_site())
         assert asyncio.run(notify.send_pending()) == 1
         _, body = self.body(mail["mails"], "it@acme.example")
         assert "Circuit: DK-TEL-1 · Internet Transit · 1 Gbps" in body

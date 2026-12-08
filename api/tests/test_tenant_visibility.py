@@ -2,6 +2,7 @@
 their status page, its API and their alarm mails; nothing chosen is all."""
 
 import asyncio
+import json
 
 import pytest
 
@@ -56,11 +57,11 @@ def devices(site_id: str, down: set[str] = frozenset()) -> list[dict]:
     ]
 
 
-def token(tenant: str, email: str) -> None:
+def token(tenant: str, email: str, after: int | None = None) -> None:
     adb.sql(
-        "INSERT INTO api_tokens (name, token_hash, prefix, role, tenant, notify_email) "
-        "VALUES (%s, %s, 'nmt_x', 'status', %s, %s)",
-        (f"tok-{tenant}", f"hash-{tenant}", tenant, email),
+        "INSERT INTO api_tokens (name, token_hash, prefix, role, tenant, notify_email, "
+        "notify_after_minutes) VALUES (%s, %s, 'nmt_x', 'status', %s, %s, %s)",
+        (f"tok-{tenant}", f"hash-{tenant}", tenant, email, after),
     )
 
 
@@ -264,3 +265,62 @@ class TestApi:
         assert resp.status_code == 404
         resp = client.put("/api/v1/tenants/Acme/visibility", json={}, headers=VIEWER)
         assert resp.status_code == 403
+
+
+class TestCopilotCases:
+    """Review of #819: a waiting alarm for a site taken away, the upgrade with
+    TENANT_SCOPE_FIELD, one address of two customers."""
+
+    def test_a_waiting_alarm_for_a_site_taken_away_never_goes_out(self, mail):
+        write({"s1": ["Acme"], "s2": ["Acme"]}, devices("s1") + devices("s2"))
+        token("Acme", "it@acme.example", after=30)
+        build(mail, NOW)
+        write({"s1": ["Acme"], "s2": ["Acme"]}, devices("s1") + devices("s2", down={"s2-rt"}))
+        build(mail, "2026-10-18T12:05:00Z")
+        choose("acme", sites=["s1"])
+        build(mail, "2026-10-18T12:06:00Z")
+        rows = adb.sql("SELECT status FROM notification_outbox WHERE channel = 'customer_email'")
+        assert [row["status"] for row in rows] == ["cancelled"]
+
+    def test_the_upgrade_with_the_locations_scopes_mails_nothing(self, mail, override_settings):
+        """Acme's routers down (Critical) but the site only Low for the board before
+        the upgrade: Acme's first own level is no news."""
+        override_settings(
+            TENANT_SCOPE_FIELD="tenant_scope", SMTP_HOST="", NOTIFY_MIN_LEVEL="medium"
+        )
+        write({"s1": ["Acme"]}, devices("s1", down={"s1-sw0"}))
+        build(mail, NOW)  # the site Low, stored
+        adb.sql(
+            "UPDATE nautobot_location_cache SET tenant_scope_json = %s WHERE location_id = 's1'",
+            ('{"acme": ["router"]}',),
+        )
+        token("Acme", "it@acme.example")
+        override_settings(SMTP_HOST="smtp.example.com")
+        rows = build(mail, "2026-10-18T12:05:00Z")
+        assert rows["s1"]["tenant_alerts"]["acme"]["alert_level"] in ("ok", "no_data")
+        write({"s1": ["Acme"]}, devices("s1", down={"s1-sw0", "s1-rt"}))
+        # Now Acme's own level changes: that is news.
+        build(mail, "2026-10-18T12:10:00Z")
+        assert customer_mails() == [("it@acme.example", "alarm", "s1")]
+
+    def test_one_address_of_two_customers_keeps_their_outages_apart(self, mail):
+        """Acme sees the router, Globex the switches; one address for both. Globex
+        recovering cancels Globex's waiting alarm, never Acme's."""
+        write({"s1": ["Acme", "Globex"]}, devices("s1"))
+        for tenant in ("Acme", "Globex"):
+            token(tenant, "noc@msp.example", after=30)
+        choose("acme", roles=["router"])
+        choose("globex", roles=["access switch"])
+        build(mail, NOW)
+        write({"s1": ["Acme", "Globex"]}, devices("s1", down={"s1-sw0", "s1-rt"}))
+        build(mail, "2026-10-18T12:01:00Z")  # both alarms wait
+        write({"s1": ["Acme", "Globex"]}, devices("s1", down={"s1-rt"}))
+        build(mail, "2026-10-18T12:02:00Z")  # Globex back
+        rows = adb.sql(
+            "SELECT payload_json, status FROM notification_outbox "
+            "WHERE channel = 'customer_email' ORDER BY id"
+        )
+        assert sorted((json.loads(r["payload_json"])["tenants"][0], r["status"]) for r in rows) == [
+            ("Acme", "pending"),
+            ("Globex", "cancelled"),
+        ]
