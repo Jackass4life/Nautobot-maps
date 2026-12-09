@@ -180,11 +180,11 @@ async def create(
         raise RoleError(f"name: a-z first, then a-z, 0-9, _ or -, up to {MAX_ROLE_NAME} characters")
     if name in RESERVED:
         raise RoleError(f"{name!r} is a token's role, not one to make")
-    # session:basic always (the top bar, the help pages: what every signed-in role
-    # reads); it can be taken away after.
+    # session:basic and help:read always (the top bar, the Start and Use help pages:
+    # what every signed-in role reads, #824); they can be taken away after.
     checked = sorted(
         {identities.check_scope(scope) for scope in scopes}
-        | {str(permissions.Permission.SESSION_BASIC)}
+        | {str(permissions.Permission.SESSION_BASIC), str(permissions.Permission.HELP_READ)}
     )
     row = (
         await conn.execute(

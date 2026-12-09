@@ -526,10 +526,13 @@ class TestApiExplorer:
 
     def test_needs_the_viewer_role_like_every_page(self, client, frontend_build, override_settings):
         override_settings(AUTH_REQUIRE_VIEWER=True)
-        with auth_config(mode="header", viewer_groups={"noc"}):
+        with auth_config(mode="header", viewer_groups={"noc"}, admin_groups={"netadmins"}):
             assert client.get("/api/docs").status_code == 401
             assert client.get("/api/v1/endpoints").status_code == 401
+            # An admin's only since #824 (help:admin).
+            viewer = {"X-Forwarded-User": "alice", "X-Forwarded-Groups": "noc"}
+            assert client.get("/api/docs", headers=viewer).status_code == 403
             ok = client.get(
-                "/api/docs", headers={"X-Forwarded-User": "alice", "X-Forwarded-Groups": "noc"}
+                "/api/docs", headers={"X-Forwarded-User": "bob", "X-Forwarded-Groups": "netadmins"}
             )
             assert ok.status_code == 200

@@ -15,21 +15,58 @@ from tests import db as adb
 API_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def migration_seed() -> list:
-    (path,) = API_ROOT.glob("alembic/versions/*_roles_and_identities.py")
-    spec = importlib.util.spec_from_file_location("roles_migration", path)
+def migration(name: str):  # type: ignore[no-untyped-def]
+    (path,) = API_ROOT.glob(f"alembic/versions/*_{name}.py")
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.SEED
+    return module
 
 
-def test_the_migration_seeds_the_codes_roles():
-    """Written out in the revision, compared role by role, scope by scope."""
-    seeded = {
-        name: (label, landing, text, set(scopes))
-        for name, label, landing, text, scopes in migration_seed()
-    }
-    assert seeded == {
+def migration_seed() -> list:
+    return migration("roles_and_identities").SEED
+
+
+def upgrade_sql(name: str, monkeypatch) -> list[str]:  # type: ignore[no-untyped-def]
+    """The statements a revision's upgrade runs (each ``op.execute``)."""
+    module = migration(name)
+    ran: list[str] = []
+    monkeypatch.setattr(module.op, "execute", ran.append)
+    module.upgrade()
+    return ran
+
+
+def test_the_migrations_give_the_codes_roles(monkeypatch):
+    """The first revision's five roles, then the help permissions' revision (#824), run
+    on the database: role by role, scope by scope, the code's."""
+    empty_roles()
+    for name, label, landing, text, scopes in migration_seed():
+        (row,) = adb.sql(
+            "INSERT INTO roles (name, label, landing, description, built_in) "
+            "VALUES (%(name)s, %(label)s, %(landing)s, %(text)s, true) RETURNING id",
+            {"name": name, "label": label, "landing": landing, "text": text},
+        )
+        adb.many(
+            "INSERT INTO permissions (scope, role_id) VALUES (%(scope)s, %(role)s)",
+            [{"scope": scope, "role": row["id"]} for scope in scopes],
+        )
+    # A role an admin made, reading help through session:basic, and one without it.
+    adb.sql("INSERT INTO roles (name, label, landing) VALUES ('auditor', 'Auditor', '/')")
+    adb.sql("INSERT INTO roles (name, label, landing) VALUES ('robot', 'Robot', '/')")
+    adb.sql(
+        "INSERT INTO permissions (scope, role_id) "
+        "SELECT 'session:basic', id FROM roles WHERE name = 'auditor'"
+    )
+    for statement in upgrade_sql("help_permissions", monkeypatch):
+        adb.sql(statement)
+
+    roles = adb.call(role_service.load)
+    assert roles.pop("auditor").scopes == {"session:basic", "help:read"}
+    assert roles.pop("robot").scopes == frozenset()
+    assert {
+        name: (role.label, role.landing, role.description, set(role.scopes))
+        for name, role in roles.items()
+    } == {
         name: (role.label, role.landing, role.description, {str(s) for s in role.scopes})
         for name, role in permissions.DEFAULT_ROLES.items()
     }

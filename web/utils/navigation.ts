@@ -55,14 +55,14 @@ export const MENU_PAGES: readonly MenuPage[] = [
     path: "/help",
     label: "Documentation",
     title: "How it works, setup and every guide",
-    permission: "session:basic",
+    permission: "help:read",
   },
   {
     key: "docs",
     path: "/api/docs",
     label: "API",
     title: "Every endpoint, with Try it",
-    permission: "session:basic",
+    permission: "help:admin",
   },
   {
     key: "wall",
