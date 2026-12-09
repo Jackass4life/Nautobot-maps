@@ -27,13 +27,25 @@ def migration_seed() -> list:
     return migration("roles_and_identities").SEED
 
 
-def upgrade_sql(name: str, monkeypatch) -> list[str]:  # type: ignore[no-untyped-def]
-    """The statements a revision's upgrade runs (each ``op.execute``)."""
+def upgrade(name: str, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A revision's upgrade, run by Alembic on the test database."""
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    from tests.conftest import TEST_DATABASE_URL
+
     module = migration(name)
-    ran: list[str] = []
-    monkeypatch.setattr(module.op, "execute", ran.append)
-    module.upgrade()
-    return ran
+
+    def run(sync) -> None:  # type: ignore[no-untyped-def]
+        monkeypatch.setattr(module, "op", Operations(MigrationContext.configure(sync)))
+        module.upgrade()
+
+    engine = adb.SyncEngine(TEST_DATABASE_URL)
+    try:
+        with engine.begin() as conn:
+            conn.run_sync(run)
+    finally:
+        engine.dispose()
 
 
 def test_the_migrations_give_the_codes_roles(monkeypatch):
@@ -50,19 +62,44 @@ def test_the_migrations_give_the_codes_roles(monkeypatch):
             "INSERT INTO permissions (scope, role_id) VALUES (%(scope)s, %(role)s)",
             [{"scope": scope, "role": row["id"]} for scope in scopes],
         )
-    # A role an admin made, reading help through session:basic, and one without it.
-    adb.sql("INSERT INTO roles (name, label, landing) VALUES ('auditor', 'Auditor', '/')")
-    adb.sql("INSERT INTO roles (name, label, landing) VALUES ('robot', 'Robot', '/')")
-    adb.sql(
-        "INSERT INTO permissions (scope, role_id) "
-        "SELECT 'session:basic', id FROM roles WHERE name = 'auditor'"
-    )
-    for statement in upgrade_sql("help_permissions", monkeypatch):
-        adb.sql(statement)
+    # Roles and identities of an admin's: reading help through session:basic or a
+    # wildcard covering it, or not at all (Copilot on #825).
+    own = {
+        "auditor": ["session:basic"],
+        "wild": ["session:*"],
+        "basic": ["*:basic"],
+        "robot": ["alerts:ack"],
+        "reader": ["session:basic", "help:*"],
+    }
+    for name, scopes in own.items():
+        adb.sql("INSERT INTO roles (name, label, landing) VALUES (%(n)s, %(n)s, '/')", {"n": name})
+        adb.sql("INSERT INTO identities (unique_name) VALUES (%(n)s)", {"n": name})
+        for scope in scopes:
+            adb.sql(
+                "INSERT INTO permissions (scope, role_id) "
+                "SELECT %(s)s, id FROM roles WHERE name = %(n)s",
+                {"s": scope, "n": name},
+            )
+            adb.sql(
+                "INSERT INTO permissions (scope, identity_id) "
+                "SELECT %(s)s, id FROM identities WHERE unique_name = %(n)s",
+                {"s": scope, "n": name},
+            )
+    upgrade("help_permissions", monkeypatch)
 
+    gets_help = {"auditor", "wild", "basic"}
+    expected = {
+        name: set(scopes) | ({"help:read"} if name in gets_help else set())
+        for name, scopes in own.items()
+    }
     roles = adb.call(role_service.load)
-    assert roles.pop("auditor").scopes == {"session:basic", "help:read"}
-    assert roles.pop("robot").scopes == frozenset()
+    assert {name: set(roles.pop(name).scopes) for name in own} == expected
+    identities = {}
+    for row in adb.sql(
+        "SELECT i.unique_name, p.scope FROM permissions p JOIN identities i ON i.id = p.identity_id"
+    ):
+        identities.setdefault(row["unique_name"], set()).add(row["scope"])
+    assert identities == expected
     assert {
         name: (role.label, role.landing, role.description, set(role.scopes))
         for name, role in roles.items()

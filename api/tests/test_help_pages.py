@@ -210,7 +210,8 @@ def test_help_read_opens_only_the_start_and_use_guides(signed_in, client, fronte
     assert client.get("/help/images/map.png").status_code == 200
     for slug in ("configuration", "mcp", "code-guide"):
         assert client.get(f"/api/v1/help/{slug}").status_code == 403, slug
-        assert client.get(f"/help/{slug}").status_code == 403, slug
+        # The page's shell (Copilot on #825): it says the guide is for admins.
+        assert client.get(f"/help/{slug}").status_code == 200, slug
     for path in ("/api/docs", "/api/openapi.json", "/api/v1/endpoints"):
         assert client.get(path).status_code == 403, path
 

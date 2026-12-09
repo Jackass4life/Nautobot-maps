@@ -74,16 +74,16 @@ def _readable(request: Request, user) -> list[dict]:  # type: ignore[no-untyped-
     name="help.help_page",
     include_in_schema=False,
 )
-def help_page(request: Request, user: CurrentUserDep, slug: str = "overview"):
+def help_page(slug: str = "overview"):
     """The documentation: the overview, then each guide.
 
     Built with Nuxt (#463); the page reads ``/api/help/<slug>``.  An unknown
-    guide is a 404 here, not a page that says so; one the caller's role may not
-    read (#824), the refusal.
+    guide is a 404 here, not a page that says so. A guide the caller's role may
+    not read (#824) is the shell too: the page says so (the guide's text is the
+    API's, which refuses it), as the web container answers.
     """
     if guide.page(slug) is None:
         raise HTTPException(status_code=404)
-    _check_guide(request, user, slug)
     return frontend.shell()
 
 

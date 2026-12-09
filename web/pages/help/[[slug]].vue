@@ -57,11 +57,16 @@ async function load() {
   } catch (caught) {
     if (!isNewest()) return;
     page.value = null;
-    // A guide the role may not read (#824: help:admin), e.g. through a link.
-    error.value =
-      caught instanceof ApiRequestError && caught.statusCode === 403
-        ? "This guide is for admins only."
-        : "This guide could not be loaded; try again shortly.";
+    // A guide the role may not read (#824: help:admin), through a link or its
+    // address: the list of those it may, from the overview (Start: help:read).
+    const refused = caught instanceof ApiRequestError && caught.statusCode === 403;
+    error.value = refused
+      ? "This guide is for admins only."
+      : "This guide could not be loaded; try again shortly.";
+    if (refused && !contents.value.length && slug.value !== "overview") {
+      const overview = await fetchGuide("overview").catch(() => null);
+      if (overview && isNewest()) contents.value = overview.contents;
+    }
   }
   await showAnchor();
 }
