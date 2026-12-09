@@ -211,7 +211,7 @@ async function create() {
       <UFormField
         label="Scopes"
         class="sm:col-span-3"
-        :hint="`By commas or spaces. session:basic (the top bar, the help pages) is added. ${SCOPE_HINT}`"
+        :hint="`By commas or spaces. session:basic (the top bar) and help:read (the Start and Use help pages) are added. ${SCOPE_HINT}`"
         :error="formScopes.bad.length ? `Not a scope: ${formScopes.bad.join(', ')}` : undefined"
       >
         <UInput

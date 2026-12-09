@@ -22,7 +22,7 @@ Nautobot Maps reads your sites and devices from **Nautobot** (it never changes a
 | **Status page** | A private link per customer | "Are we affected?" for one customer ([guide](status-page.md)) |
 | **Admin** | ☰ → Admin *(admins only)* | API tokens, a test notification, a check of the wireless controllers |
 | **Documentation** | ☰ → Documentation (`/help`) | These guides |
-| **API** | ☰ → API (`/api/docs`) | Every API endpoint, with **Try it out** |
+| **API** | ☰ → API (`/api/docs`) | Every API endpoint, with **Try it out** (admins, #824) |
 
 ### The top bar
 

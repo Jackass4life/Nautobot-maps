@@ -23,7 +23,9 @@ export type Permission =
   | "alerts:ingest"
   | "examples:write"
   | "admin"
-  | "session:basic";
+  | "session:basic"
+  | "help:read"
+  | "help:admin";
 
 /** Whether one of *granted* covers *scope* (#711, as the API's app/auth/scopes.py):
  * the same number of parts, each equal (capitals ignored) or "*". */

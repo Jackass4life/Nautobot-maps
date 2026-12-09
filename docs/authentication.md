@@ -68,11 +68,22 @@ AUTH_CUSTOMER_GROUPS=account-managers
 | `customer` | Availability (and its CSV) and each tenant's status in the app (`GET /api/v1/tenants/<tenant>/status`), read only; never a status link |
 | `noc` | The wall view, the board with its history, availability and maintenance (read only); acknowledge, remove an acknowledgement, add cases |
 | `operator` (NWO) | Everything but administration: also maintenance windows, criticality overrides, alert history, and customers' status page links (`/api/v1/status-links/…`) with their status tokens |
-| `admin` | Everything an operator can, send test notifications (`POST /api/v1/notifications/test`), manage every API token, identities and roles (#721), and check the wireless controllers (`POST /api/v1/wireless/check`) |
+| `admin` | Everything an operator can, send test notifications (`POST /api/v1/notifications/test`), manage every API token, identities and roles (#721), and check the wireless controllers (`POST /api/v1/wireless/check`), and read every help page and the API page |
 
 A user has one role: the first of **admin, operator, noc, customer, viewer** that one of their groups gives, or `AUTH_DEFAULT_ROLE` when none does. Roles are never combined: someone in a viewer group and a customer group is a customer. Each role's permissions are one matrix in the app (`app/auth/permissions.py`), and every API route checks one of them. A permission is a **scope** such as `alerts:ack` or `status:links:view`; a role can hold `*` for any one part (`alerts:*` is every alerts permission, and the admin role holds `*`, `*:*` and `*:*:*`, so it gets new permissions at once). The roles and their scopes are kept in the app's database (#713): it starts with these five, and every worker reads them again within 30 seconds of a change. Admins change them on the Admin page or with `role ...` ([Changing roles](#changing-roles)). If the database's roles can't be read, the app keeps the last ones it read, or the five above. `python -m app roles` lists each role's permissions as the database has them.
 
 The pages follow the role: the menu lists only the pages it can open, and each page shows only the buttons the role may use (#695). `GET /api/v1/me` and the pages' configuration say, in `access`, the role, its label, the page it opens on, its pages and its permissions (#693).
+
+### The help pages
+
+Two scopes decide which help pages a role reads (#824):
+
+| Scope | Opens | Held by |
+|---|---|---|
+| `help:read` | The **Start** and **Use** guides (overview, how it works, alert board, availability, status page, notifications) | Every role |
+| `help:admin` | The rest (**Set up**, **Connect more**, **Reference**), the API page (`/api/docs`), its spec (`/api/openapi.json`) and `GET /api/v1/endpoints` | Admin only |
+
+The guide list shows only the guides the role may open, and the menu shows **Documentation** only with `help:read` and **API** only with `help:admin`. A link to an admin guide says "This guide is for admins only". To hide the help pages from a role, NWO say, take `help:read` from it ([Changing roles](#changing-roles)); to give a role every guide, give it `help:admin`. An API token whose role lacks `help:admin` can't read the spec: fetch it with an admin's token.
 
 Customers, NOC and NWO each have their own addresses (`/customer`, `/noc`, `/nwo`, [above](#in-short); #697). Their menu links stay there, and the old addresses still work: a bookmark or a link such as `/alerts?tenant=Acme` opens the same page in the role's workspace, `/noc/board?tenant=Acme`. A page that isn't part of the role's workspace opens its start page, with a note. Viewers and admins keep the usual addresses. All of this is convenience only: every API route checks the permission itself.
 
@@ -115,7 +126,7 @@ A change that would leave nobody an admin is refused: deleting the last identity
 
 ### Changing roles
 
-What each role may do is its list of scopes (#721). On the Admin page, **Roles** lists each role, its scopes and how many identities have it. **Change** opens one: take a scope (its ✕), give scopes (several at once, by commas or spaces), or change its label, description and the page it opens on. **New role** makes one of your own; it always gets `session:basic` (the top bar and the help pages, which every signed-in role reads). Give it to people as an identity's role: the groups (`AUTH_*_GROUPS`) give only the five built-in roles.
+What each role may do is its list of scopes (#721). On the Admin page, **Roles** lists each role, its scopes and how many identities have it. **Change** opens one: take a scope (its ✕), give scopes (several at once, by commas or spaces), or change its label, description and the page it opens on. **New role** makes one of your own; it always gets `session:basic` (the top bar, which every signed-in role reads) and `help:read` (the Start and Use help pages; take it away to hide them). Give it to people as an identity's role: the groups (`AUTH_*_GROUPS`) give only the five built-in roles.
 
 - The five built-in roles can be changed but not deleted. A role of your own can be deleted: the identities that had it lose it (the page says how many first).
 - A change that would leave no role with the `admin` permission is refused: taking `*` from `admin`, say (`admin` is a one-part scope, so `*` is the one that covers it; `*:*` and `*:*:*` can go).

@@ -8421,6 +8421,32 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not signed in"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The role is too low"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The role is too low"
           }
         },
         "summary": "Every page and API endpoint as JSON: methods, parameters, body and role.",
@@ -8431,7 +8457,7 @@
     },
     "/api/v1/help/{slug}": {
       "get": {
-        "description": "One documentation page (#433): its title and HTML, and the list of guides.",
+        "description": "One documentation page (#433): its title and HTML, and the list of the guides\nthe caller may open (#824).",
         "operationId": "getHelp",
         "parameters": [
           {
@@ -8482,7 +8508,7 @@
             "description": "No such guide"
           }
         },
-        "summary": "One documentation page: its title and HTML, and the list of guides.",
+        "summary": "One documentation page: its title and HTML, and the list of the guides the caller may open.",
         "tags": [
           "Documentation"
         ]

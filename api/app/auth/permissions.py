@@ -8,7 +8,8 @@ matrix, for convenience only.
 
 Roles:
 - ``admin``: everything.
-- ``operator`` (NWO): everything but ``admin``, so a new permission reaches it at once.
+- ``operator`` (NWO): everything but ``admin`` and ``help:admin``, so a new permission
+  reaches it at once.
 - ``viewer``: every page it could read before the matrix (#592), no changes.
 - ``noc``: the wall, the board, availability and maintenance (read only); it
   acknowledges and adds cases.
@@ -47,9 +48,13 @@ class Permission(StrEnum):
     # The examples section's items (#572).
     EXAMPLES_WRITE = "examples:write"
     ADMIN = "admin"
-    # What every signed-in role may read: the top bar, the help pages, the API's
-    # description, MCP (whose tools are checked call by call).
+    # What every signed-in role may read: the top bar, MCP (whose tools are checked
+    # call by call).
     SESSION_BASIC = "session:basic"
+    # The help pages (#824): ``help:read`` the Start and Use guides (HELP_GROUPS),
+    # ``help:admin`` the rest and the API's description (its page, spec, endpoints).
+    HELP_READ = "help:read"
+    HELP_ADMIN = "help:admin"
 
 
 # Routes anyone reaches without signing in (health, metrics, the status page): a
@@ -57,6 +62,15 @@ class Permission(StrEnum):
 PUBLIC = "public"
 
 ALL = frozenset(Permission)
+
+# The help pages' groups (guide_service.GUIDES) ``help:read`` opens (#824); every
+# other group needs ``help:admin``.
+HELP_GROUPS = frozenset({"Start", "Use"})
+
+
+def help_permission(group: str | None) -> Permission:
+    """What a help page in *group* needs (#824)."""
+    return Permission.HELP_READ if group in HELP_GROUPS else Permission.HELP_ADMIN
 
 
 @dataclass(frozen=True)
@@ -87,6 +101,7 @@ VIEWER = frozenset(
         P.TENANT_STATUS_VIEW,
         P.EXPORT_CSV,
         P.SESSION_BASIC,
+        P.HELP_READ,
     }
 )
 
@@ -105,7 +120,9 @@ DESCRIPTIONS = {
 DEFAULT_ROLES: dict[str, RoleDef] = {
     # Everything, also permissions added later (#711): any one-, two- or three-part scope.
     "admin": RoleDef("Admin", "/", frozenset({"*", "*:*", "*:*:*"}), DESCRIPTIONS["admin"]),
-    "operator": RoleDef("NWO (operator)", "/nwo", ALL - {P.ADMIN}, DESCRIPTIONS["operator"]),
+    "operator": RoleDef(
+        "NWO (operator)", "/nwo", ALL - {P.ADMIN, P.HELP_ADMIN}, DESCRIPTIONS["operator"]
+    ),
     "viewer": RoleDef("Viewer", "/", VIEWER, DESCRIPTIONS["viewer"]),
     "noc": RoleDef(
         "NOC",
@@ -122,6 +139,7 @@ DEFAULT_ROLES: dict[str, RoleDef] = {
                 P.ALERTS_CASE,
                 P.EXPORT_CSV,
                 P.SESSION_BASIC,
+                P.HELP_READ,
             }
         ),
         DESCRIPTIONS["noc"],
@@ -129,7 +147,15 @@ DEFAULT_ROLES: dict[str, RoleDef] = {
     "customer": RoleDef(
         "Customer",
         "/customer",
-        frozenset({P.PAGE_AVAILABILITY, P.TENANT_STATUS_VIEW, P.EXPORT_CSV, P.SESSION_BASIC}),
+        frozenset(
+            {
+                P.PAGE_AVAILABILITY,
+                P.TENANT_STATUS_VIEW,
+                P.EXPORT_CSV,
+                P.SESSION_BASIC,
+                P.HELP_READ,
+            }
+        ),
         DESCRIPTIONS["customer"],
     ),
 }
@@ -150,6 +176,8 @@ READS = frozenset(
         P.STATUS_LINKS_VIEW,
         P.EXPORT_CSV,
         P.SESSION_BASIC,
+        P.HELP_READ,
+        P.HELP_ADMIN,
     }
 )
 # The board's own changes, open with AUTH_MODE=disabled (their routes'
@@ -166,8 +194,8 @@ PAGE_PERMISSIONS: dict[str, Permission] = {
     "maintenance": P.PAGE_MAINTENANCE,
     "circuits": P.PAGE_CIRCUITS,
     "tenants": P.TENANT_STATUS_VIEW,
-    "help": P.SESSION_BASIC,
-    "docs": P.SESSION_BASIC,
+    "help": P.HELP_READ,
+    "docs": P.HELP_ADMIN,
 }
 
 # Each role's own addresses (#697): its workspace, and where each of its pages is in

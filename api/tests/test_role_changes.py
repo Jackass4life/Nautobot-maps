@@ -46,17 +46,22 @@ def test_the_api(admin, via_proxy):
         "landing": "/noc",
         "description": "",
         "built_in": False,
-        "scopes": ["alerts:*", "session:basic"],
+        "scopes": ["alerts:*", "help:read", "session:basic"],
         "identities": 0,
     }
     added = via_proxy.post(
         "/api/v1/roles/auditor/scopes", json={"scope": "page:wall"}, headers=admin
     )
-    assert added.json()["role"]["scopes"] == ["alerts:*", "page:wall", "session:basic"]
+    assert added.json()["role"]["scopes"] == ["alerts:*", "help:read", "page:wall", "session:basic"]
     again = via_proxy.post(
         "/api/v1/roles/auditor/scopes", json={"scope": "page:wall"}, headers=admin
     )
-    assert again.json()["role"]["scopes"] == ["alerts:*", "page:wall", "session:basic"], "once"
+    assert again.json()["role"]["scopes"] == [
+        "alerts:*",
+        "help:read",
+        "page:wall",
+        "session:basic",
+    ], "once"
     changed = via_proxy.patch(
         "/api/v1/roles/auditor", json={"description": "Reads the wall"}, headers=admin
     )
@@ -68,7 +73,7 @@ def test_the_api(admin, via_proxy):
     assert access["roles"] == ["auditor"] and access["label"] == "Auditor"
     assert access["landing"] == "/noc" and "alerts:ack" in access["permissions"]
     removed = via_proxy.delete("/api/v1/roles/auditor/scopes/alerts:*", headers=admin)
-    assert removed.json()["role"]["scopes"] == ["page:wall", "session:basic"]
+    assert removed.json()["role"]["scopes"] == ["help:read", "page:wall", "session:basic"]
     assert "alerts:ack" not in me(via_proxy, as_user("jane"))["access"]["permissions"]
     # Jane may not change roles.
     assert via_proxy.get("/api/v1/roles", headers=as_user("jane")).status_code == 403
@@ -138,6 +143,7 @@ def test_the_cli(admin, capsys):
     assert capsys.readouterr().out.splitlines() == [
         "auditor (auditor), opens /noc; 0 identities",
         "  alerts:*",
+        "  help:read",
         "  session:basic",
     ]
     assert role("update", "auditor", "--label", "Auditors") == 0
@@ -147,7 +153,10 @@ def test_the_cli(admin, capsys):
     assert role("list") == 0
     out = capsys.readouterr().out
     assert "admin (Admin, built in), opens /; 1 identities" in out
-    assert "auditor (Auditors), opens /noc; 0 identities\n  page:wall\n  session:basic" in out
+    assert (
+        "auditor (Auditors), opens /noc; 0 identities\n  help:read\n  page:wall\n  session:basic"
+        in out
+    )
     assert role("delete", "auditor") == 0
     assert "deleted; 0 identities had it" in capsys.readouterr().out
     assert role("delete", "viewer") == 1 and "built in" in capsys.readouterr().err

@@ -3,6 +3,7 @@
      the server's, made from the repository's Markdown (no raw HTML in it). -->
 <script setup lang="ts">
 import type { components } from "~/api/api.schema";
+import { ApiRequestError } from "~/utils/api";
 import { latestOnly } from "~/utils/latest";
 
 type HelpPage = components["schemas"]["HelpPage"];
@@ -11,6 +12,9 @@ const route = useRoute();
 const slug = computed(() => String(route.params.slug || "overview"));
 const page = shallowRef<HelpPage | null>(null);
 const error = ref("");
+// The guides the role may open (#824), kept when one can't be loaded (each guide
+// mounts its own page, so shared).
+const contents = useState<HelpPage["contents"]>("help-contents", () => []);
 const article = useTemplateRef<HTMLElement>("article");
 // A wide screen shows the list; a phone folds it above the text.
 const listOpen = ref(window.matchMedia?.("(min-width: 768px)").matches ?? true);
@@ -48,11 +52,21 @@ async function load() {
     const found = await fetchGuide(slug.value);
     if (!isNewest()) return;
     page.value = found;
+    contents.value = found.contents;
     error.value = "";
-  } catch {
+  } catch (caught) {
     if (!isNewest()) return;
     page.value = null;
-    error.value = "This guide could not be loaded; try again shortly.";
+    // A guide the role may not read (#824: help:admin), through a link or its
+    // address: the list of those it may, from the overview (Start: help:read).
+    const refused = caught instanceof ApiRequestError && caught.statusCode === 403;
+    error.value = refused
+      ? "This guide is for admins only."
+      : "This guide could not be loaded; try again shortly.";
+    if (refused && !contents.value.length && slug.value !== "overview") {
+      const overview = await fetchGuide("overview").catch(() => null);
+      if (overview && isNewest()) contents.value = overview.contents;
+    }
   }
   await showAnchor();
 }
@@ -110,10 +124,10 @@ function onClick(event: MouseEvent) {
         </summary>
         <nav aria-label="Guides" class="px-1.5 pb-2 md:p-0">
           <ul class="space-y-0.5">
-            <li v-for="(item, index) in page?.contents ?? []" :key="item.slug">
+            <li v-for="(item, index) in contents" :key="item.slug">
               <!-- The guides in the order the app is set up, in groups (#733). -->
               <p
-                v-if="item.group !== page?.contents[index - 1]?.group"
+                v-if="item.group !== contents[index - 1]?.group"
                 class="help-group px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-dimmed uppercase"
                 :class="{ 'pt-1': index === 0 }"
               >

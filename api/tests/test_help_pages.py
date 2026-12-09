@@ -1,8 +1,14 @@
 """The documentation as pages in the app, /help (#433)."""
 
+import dataclasses
 import re
 
+import pytest
+
+from app.auth import permissions
+from app.services import auth_service
 from app.services import guide_service as guide
+from app.services.auth_service import CurrentUser
 
 
 def test_every_guide_renders_with_a_title(client, frontend_build):
@@ -171,3 +177,63 @@ def test_an_image_without_the_docs_says_so(client, monkeypatch, tmp_path):
     assert answer.status_code == 404
     assert answer.json() == {"error": guide.NOT_INCLUDED}
     assert "--build-context docs=.." in guide.NOT_INCLUDED
+
+
+# --- Who reads which guides (#824) ---------------------------------------------------
+
+START_AND_USE = [slug for group, slug, _file in guide.GUIDES if group in ("Start", "Use")]
+
+
+@pytest.fixture
+def signed_in(override_settings, monkeypatch):  # type: ignore[no-untyped-def]
+    """Requests as a user with *role* (header mode, AUTH_REQUIRE_VIEWER)."""
+
+    def apply(role: str) -> None:
+        override_settings(AUTH_MODE="header", AUTH_REQUIRE_VIEWER="true")
+        user = CurrentUser(is_authenticated=True, username=role, role=role, auth_mode="header")
+
+        async def resolve(request, settings):  # type: ignore[no-untyped-def]
+            return user
+
+        monkeypatch.setattr(auth_service, "resolve_user", resolve)
+
+    return apply
+
+
+def test_help_read_opens_only_the_start_and_use_guides(signed_in, client, frontend_build):
+    signed_in("operator")
+    answer = client.get("/api/v1/help/alert-board")
+    assert answer.status_code == 200
+    assert [item["slug"] for item in answer.json()["contents"]] == START_AND_USE
+    assert client.get("/help/alert-board").status_code == 200
+    assert client.get("/help").status_code == 200
+    assert client.get("/help/images/map.png").status_code == 200
+    for slug in ("configuration", "mcp", "code-guide"):
+        assert client.get(f"/api/v1/help/{slug}").status_code == 403, slug
+        # The page's shell (Copilot on #825): it says the guide is for admins.
+        assert client.get(f"/help/{slug}").status_code == 200, slug
+    for path in ("/api/docs", "/api/openapi.json", "/api/v1/endpoints"):
+        assert client.get(path).status_code == 403, path
+
+
+def test_admin_reads_every_guide(signed_in, client, frontend_build):
+    signed_in("admin")
+    answer = client.get("/api/v1/help/configuration")
+    assert answer.status_code == 200
+    assert answer.json()["contents"] == guide.contents()
+    assert client.get("/api/openapi.json").status_code == 200
+
+
+def test_a_role_without_help_reads_none(signed_in, client, monkeypatch):
+    """help:read taken from a role (the Admin page): no guide, no image; its pages work."""
+    noc = permissions.ROLES["noc"]
+    monkeypatch.setitem(
+        permissions.ROLES,
+        "noc",
+        dataclasses.replace(noc, scopes=noc.scopes - {permissions.Permission.HELP_READ}),
+    )
+    signed_in("noc")
+    for path in ("/help", "/help/overview", "/api/v1/help/overview", "/help/images/map.png"):
+        assert client.get(path).status_code == 403, path
+    access = client.get("/api/v1/page-config").json()["access"]
+    assert "help" not in access["pages"] and "alerts" in access["pages"]

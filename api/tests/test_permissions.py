@@ -144,6 +144,13 @@ CHANGED = {
     # #703: the NOC role's pages were DOV's; the old addresses redirect.
     ("/dov", "GET"): None,
     ("/dov/{rest:path}", "GET"): None,
+    # #824: the API's description (help:admin); the help pages stay help:read (each
+    # guide checked by its group).
+    ("/api/docs", "GET"): "admin",
+    ("/api/openapi.json", "GET"): "admin",
+    ("/api/v1/endpoints", "GET"): "admin",
+    ("/docs", "GET"): "admin",
+    ("/openapi.json", "GET"): "admin",
 }
 NOW = BEFORE | CHANGED
 LEVEL = {"viewer": 1, "operator": 2, "admin": 3}
@@ -201,7 +208,11 @@ def test_every_route_names_what_it_needs():
 
 
 def test_operator_is_everything_but_admin():
-    assert permissions.role_permissions("operator") == permissions.ALL - {Permission.ADMIN}
+    """And the admin help pages (#824)."""
+    assert permissions.role_permissions("operator") == permissions.ALL - {
+        Permission.ADMIN,
+        Permission.HELP_ADMIN,
+    }
     assert permissions.role_permissions("admin") == permissions.ALL
 
 
@@ -303,25 +314,20 @@ BASICS = {
     "POST /api/v1/auth/logout",
     "GET /dov",
     "GET /dov/{rest:path}",
-    "GET /api/docs",
     "GET /api/healthz",
-    "GET /api/openapi.json",
     "GET /api/v1/app-status",
     "GET /api/v1/contract",
-    "GET /api/v1/endpoints",
     "GET /api/v1/help/{slug}",
     "GET /api/v1/items",
     "GET /api/v1/items/{item_id}",
     "GET /api/v1/me",
     "GET /api/v1/page-config",
     "GET /api/v1/status/{link_id}",
-    "GET /docs",
     "GET /healthz",
     "GET /help",
     "GET /help/images/{name:path}",
     "GET /help/{slug}",
     "GET /metrics",
-    "GET /openapi.json",
     "GET /static/{path:path}",
     "GET /status/{link_id}",
     "POST /mcp",
@@ -474,7 +480,6 @@ ALL_PAGES = ["map", "alerts", "wall", "availability", "maintenance", "circuits",
                 "circuits",
                 "tenants",
                 "help",
-                "docs",
             ],
         ),
         (
@@ -488,11 +493,10 @@ ALL_PAGES = ["map", "alerts", "wall", "availability", "maintenance", "circuits",
                 "circuits",
                 "tenants",
                 "help",
-                "docs",
             ],
         ),
-        ("noc", ["alerts", "wall", "availability", "maintenance", "help", "docs"]),
-        ("customer", ["availability", "tenants", "help", "docs"]),
+        ("noc", ["alerts", "wall", "availability", "maintenance", "help"]),
+        ("customer", ["availability", "tenants", "help"]),
     ],
 )
 def test_the_menu_by_role(role, pages, as_role, client):

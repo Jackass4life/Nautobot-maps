@@ -229,13 +229,16 @@ def test_the_spec_and_docs_follow_the_sign_in_rules(
     header_mode, override_settings, via_proxy, frontend_build
 ):
     """As the current app's /api/openapi.json and /api/docs (#592 review); /api/docs is the
-    web page (frontend_build: CI's api job has no web build)."""
-    assert via_proxy.get("/api/openapi.json").status_code == 200
-    assert via_proxy.get("/api/docs").status_code == 200
+    web page (frontend_build: CI's api job has no web build). An admin's only since #824
+    (help:admin): also without AUTH_REQUIRE_VIEWER, nobody signed in is refused."""
+    for path in ("/api/openapi.json", "/api/docs"):
+        assert via_proxy.get(path).status_code == 401, path
+        assert via_proxy.get(path, headers=as_user("a", "netadmins")).status_code == 200, path
     override_settings(AUTH_REQUIRE_VIEWER="true")
     for path in ("/api/openapi.json", "/api/docs"):
         assert via_proxy.get(path).status_code == 401, path
-        assert via_proxy.get(path, headers=as_user("v", "staff")).status_code == 200, path
+        assert via_proxy.get(path, headers=as_user("v", "staff")).status_code == 403, path
+        assert via_proxy.get(path, headers=as_user("a", "netadmins")).status_code == 200, path
         rejected = via_proxy.get(path, headers={"Authorization": "Bearer nmt_unknown"})
         assert rejected.status_code == 401, path
 

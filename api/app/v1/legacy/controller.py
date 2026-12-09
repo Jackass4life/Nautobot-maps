@@ -27,7 +27,7 @@ def _moved(request: Request, path: str) -> RedirectResponse:
 
 @router.get(
     "/docs",
-    dependencies=[deps.require_permission(permissions.Permission.SESSION_BASIC)],
+    dependencies=[deps.require_permission(permissions.Permission.HELP_ADMIN)],
     name="pages.api_docs_moved",
     include_in_schema=False,
 )
@@ -37,7 +37,7 @@ def api_docs_moved(request: Request):
 
 @router.get(
     "/openapi.json",
-    dependencies=[deps.require_permission(permissions.Permission.SESSION_BASIC)],
+    dependencies=[deps.require_permission(permissions.Permission.HELP_ADMIN)],
     name="ops.openapi_moved",
     include_in_schema=False,
 )

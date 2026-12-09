@@ -507,8 +507,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One documentation page: its title and HTML, and the list of guides.
-         * @description One documentation page (#433): its title and HTML, and the list of guides.
+         * One documentation page: its title and HTML, and the list of the guides the caller may open.
+         * @description One documentation page (#433): its title and HTML, and the list of the guides
+         *     the caller may open (#824).
          */
         get: operations["getHelp"];
         put?: never;
@@ -5971,6 +5972,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Endpoints"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Not signed in"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The role is too low */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "The role is too low"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

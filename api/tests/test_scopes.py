@@ -46,7 +46,10 @@ def test_admin_holds_every_permission_also_new_ones():
     assert permissions.ROLES["admin"].scopes == {"*", "*:*", "*:*:*"}
     # A permission added later (two or three parts) reaches admin with no change.
     assert scopes.is_scope_covered("reports:export", permissions.role_scopes("admin"))
-    assert permissions.role_permissions("operator") == permissions.ALL - {Permission.ADMIN}
+    assert permissions.role_permissions("operator") == permissions.ALL - {
+        Permission.ADMIN,
+        Permission.HELP_ADMIN,
+    }
 
 
 def test_a_route_scope_with_a_path_parameter(override_settings):
