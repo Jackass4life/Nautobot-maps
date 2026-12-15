@@ -27,7 +27,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "leaflet": "1.9.4",
-    "leaflet.markercluster": "1.5.3",
+    "leaflet.markercluster": "2.0.0",
     "nuxt": "4.6.4",
     "openapi-fetch": "0.17.0",
     "shadcn-nuxt": "2.9.0",
